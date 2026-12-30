@@ -1,5 +1,5 @@
 let role = null, view = 'day', day = '', month = '', D = null, bookSpan = 'day';
-const NAV = [['day', 'วันนี้'], ['month', 'รายเดือน'], ['book', 'เล่มลงเวลา'], ['teachers', 'รายชื่อครู'], ['qr', 'QR ติดโรงเรียน'], ['settings', 'ตั้งค่า'], ['log', 'ประวัติการแก้ไข']];
+const NAV = [['day', 'วันนี้'], ['month', 'รายเดือน'], ['book', 'เล่มลงเวลา'], ['sign', 'ผอ. ลงนาม'], ['teachers', 'รายชื่อครู'], ['qr', 'QR ติดโรงเรียน'], ['settings', 'ตั้งค่า'], ['log', 'ประวัติการแก้ไข']];
 const app = $('#app');
 
 async function start() {
@@ -36,6 +36,7 @@ const VIEWS = {
     const rs = rowsOf(day), n = f => count(rs, f), order = { none: 0, come: 1, trip: 2, leave: 3 };
     $('#v').innerHTML = `<div class="row"><h2 class="grow">${longDate(day)}</h2><div><input type="date" aria-label="เลือกวันที่" value="${day}" onchange="if(this.value){day=this.value;show('day')}"></div><button class="btn" onclick="bookSpan='day';show('book')">เปิดเล่มวันนี้</button></div>${leaveWarn()}
     <div class="kpis">${[['k2', 'มาแล้ว', n(r => r.came)], ['k5', 'ยังไม่ลงเวลา', n(r => r.kind === 'none')], ['k3', 'สาย', n(r => r.a.late)], ['k1', 'ไปราชการ', n(r => r.kind === 'trip')], ['k4', 'ลา', n(r => r.kind === 'leave')]].map(k => `<div class="kpi ${k[0]}">${k[1]}<b>${k[2]}</b></div>`).join('')}</div>
+    ${D.unsigned ? `<div class="card row"><span class="grow"><b>ยังไม่ได้ลงนามเล่ม ${D.unsigned} วัน</b></span><button class="btn" onclick="show('sign')">ไปลงนาม</button></div>` : ''}
     ${D.reqs.length ? `<h2>รอ ผอ. รับรอง ${D.reqs.length} เรื่อง</h2>${role === 'admin' && !D.hasDirector ? '<p class="err">ยังไม่ได้ตั้งรหัสของ ผอ. ไปที่ ตั้งค่า เพื่อตั้งรหัส</p>' : ''}<div class="form">${D.reqs.map(q => `<div class="card stack" style="gap:6px"><h3>${esc(q.name)} ${q.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'}</h3><p>${shortDate(q.day)}${q.day2 !== q.day ? ' ถึง ' + shortDate(q.day2) : ''}${q.in_t ? ' เวลามา ' + q.in_t : ''}${q.out_t ? ' เวลากลับ ' + q.out_t : ''}</p><p class="sub">${esc(q.reason)}</p>${role === 'director' ? `<p class="err" role="alert"></p><div class="row"><button class="btn g grow" onclick="decide(this,${q.id},true)">รับรอง</button><button class="btn l grow" onclick="decide(this,${q.id},false)">ไม่รับรอง</button></div>` : ''}</div>`).join('')}</div>` : ''}
     <div class="card tw"><table class="t"><thead><tr><th scope="col">ชื่อ</th><th scope="col">มา</th><th scope="col">กลับ</th><th scope="col">สถานะ</th>${role === 'admin' ? '<th scope="col"><span class="sub">แก้ไข</span></th>' : ''}</tr></thead><tbody>
     ${[...rs].sort((a, b) => order[a.kind] - order[b.kind]).map(r => `<tr><th scope="row">${esc(r.t.name)}</th><td>${r.a.in_t || '–'}</td><td>${r.a.out_t || '–'}</td><td>${status(r)}${r.a.in_zone === 'skip' || r.a.out_zone === 'skip' ? '<br><span class="sub">ไม่ได้เช็คตำแหน่ง</span>' : ''}${r.a.note ? `<br><span class="sub">${esc(r.a.note)}</span>` : ''}</td>${role === 'admin' ? `<td><button class="btn s l" aria-label="แก้เวลา ${esc(r.t.name)}" onclick="editTime(${r.t.id})">แก้</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="5">ยังไม่มีรายชื่อครู ${role === 'admin' ? '<button class="btn s" onclick="show(\'teachers\')">เพิ่มครู</button>' : ''}</td></tr>`}</tbody></table></div>`;
@@ -76,6 +77,24 @@ const VIEWS = {
     $('#bpdf').onclick = e => busy(e.target, async () => { const u = URL.createObjectURL(await makePdf(pages)), l = document.createElement('a'); l.href = u; l.download = name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); });
   },
 
+  async sign() {
+    const r = await api('signs'), dir = role === 'director', wait = r.days.filter(d => !d.ts), done = r.days.filter(d => d.ts);
+    const info = d => `มา ${d.come || 0} คน${d.late ? ` สาย ${d.late}` : ''}${d.trip ? ` ไปราชการ ${d.trip}` : ''}`, name = d => `${DAY[wd(d)]} ${shortDate(d)} ${+d.slice(0, 4) + 543}`, look = d => `<button type="button" class="btn s l" onclick="day='${d}';bookSpan='day';show('book')">เปิดดู</button>`;
+    SIGC = { path: 'dirsig', note: 'ใช้ลงนามในเล่มเมื่อ ผอ. กดลงนามเท่านั้น วันที่ลงนามไปแล้วจะไม่เปลี่ยนตาม', del: 'ลบลายเซ็นนี้ วันที่ลงนามไปแล้วยังอยู่เหมือนเดิม', done: () => show('sign') };
+    $('#v').innerHTML = `<h2>ผอ. ลงนามเล่มลงเวลา</h2>
+    ${dir ? `<div class="card row">${r.hasSig ? `<img src="${esc(r.sig)}" alt="ลายเซ็นของ ผอ." style="height:54px;max-width:180px;object-fit:contain">` : ''}<span class="grow">${r.hasSig ? 'ลายเซ็นที่จะใช้' : 'ยังไม่มีลายเซ็น กรุณาเพิ่มก่อนลงนาม'}</span><button class="btn ${r.hasSig ? 'l' : ''}" onclick="sigEdit(this)">${r.hasSig ? 'จัดการลายเซ็น' : 'เพิ่มลายเซ็น'}</button></div>` : '<p class="sub">ลงนามได้เฉพาะเมื่อเข้าด้วยรหัสของ ผอ. หน้านี้แอดมินดูสถานะได้อย่างเดียว</p>'}
+    <form class="card stack" id="gf"><h3>รอลงนาม ${wait.length} วัน</h3>${wait.length ? `${dir ? `<div class="row"><button type="button" class="btn s l" data-p="1">เลือกทั้งหมด</button><button type="button" class="btn s l" data-p="0">ไม่เลือก</button></div>` : ''}
+    <div class="ck sg">${wait.map(d => `<div>${dir ? `<label><input type="checkbox" value="${d.day}" ${d.open ? '' : 'disabled'}><span>${name(d.day)}<small>${d.open ? info(d) : 'ลงนามได้หลังเวลาเลิกงาน'}</small></span></label>` : `<span class="grow">${name(d.day)}<small>${info(d)}</small></span>`}${look(d.day)}</div>`).join('')}</div>${dir ? '<p class="err" role="alert"></p><button class="btn g" id="gg" disabled>เลือกวันที่จะลงนาม</button>' : ''}` : '<p class="sub">ลงนามครบทุกวันแล้ว</p>'}</form>
+    ${done.length ? `<div class="card stack"><h3>ลงนามแล้ว ${done.length} วัน</h3><div class="ck sg">${done.map(d => `<div><span class="grow">${name(d.day)}<small>ลงนามเมื่อ ${shortDate(d.on)} ${+d.on.slice(0, 4) + 543}</small></span>${look(d.day)}${dir ? `<button class="btn s r" onclick="if(confirm('ยกเลิกการลงนามวันนี้'))busy(this,async()=>{await api('unsign',{day:'${d.day}'});show('sign')})">ยกเลิก</button>` : ''}</div>`).join('')}</div></div>` : ''}
+    ${dir ? `<form class="card stack" id="mf"><h3>เปลี่ยนรหัสของ ผอ.</h3><p class="sub">ควรเปลี่ยนเป็นรหัสที่ ผอ. รู้คนเดียว เพราะใช้ลงนามแทนลายเซ็นจริง</p><div class="form"><div><label for="mo">รหัสเดิม</label><input id="mo" type="password" autocomplete="current-password" required></div><div><label for="mn">รหัสใหม่ (อย่างน้อย 6 ตัว)</label><input id="mn" type="password" minlength="6" autocomplete="new-password" required></div></div><p class="err" role="alert"></p><button class="btn l">เปลี่ยนรหัส</button></form>` : ''}`;
+    if (!dir) return;
+    $('#mf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('mypin', { old: $('#mo').value, pin: $('#mn').value }); e.target.reset(); toast('เปลี่ยนรหัสแล้ว'); }); };
+    if (!wait.length) return;
+    const bx = $$('#gf input:not(:disabled)'), up = () => { const n = bx.filter(x => x.checked).length; $('#gg').disabled = !n || !r.hasSig; $('#gg').textContent = !r.hasSig ? 'เพิ่มลายเซ็นก่อน' : n ? `ลงนาม ${n} วัน` : 'เลือกวันที่จะลงนาม'; }; up();
+    bx.forEach(x => x.onchange = up); $$('#gf [data-p]').forEach(b => b.onclick = () => { bx.forEach(x => x.checked = b.dataset.p === '1'); up(); });
+    $('#gf').onsubmit = e => { e.preventDefault(); const days = bx.filter(x => x.checked).map(x => x.value); if (confirm(`ลงนามรับรองเล่ม ${days.length} วัน\nวันที่ย้อนหลังจะแสดงวันที่ลงนามจริงในเล่มด้วย`)) busy($('#gg'), async () => { const k = await api('sign', { days }); toast(`ลงนามแล้ว ${k.signed} วัน`); show('sign'); }); };
+  },
+
   async teachers() {
     TS = await api('teachers'); const on = TS.teachers.filter(t => t.active), off = TS.teachers.filter(t => !t.active), n = f => on.filter(f).length;
     $('#v').innerHTML = `<div class="row"><h2 class="grow wide">รายชื่อครู ${on.length} คน</h2><button class="btn l" onclick="pickCodes()">ออกรหัสหลายคน</button><button class="btn l" onclick="addMany()">เพิ่มหลายคน</button><button class="btn" onclick="addOne()">เพิ่มครู</button></div>
@@ -113,7 +132,7 @@ const VIEWS = {
 let TS = null, bookTick = 0, bookUrls = [];
 
 /* ---------- คำสั่ง ---------- */
-const decide = (b, id, ok) => busy(b, async () => { await api('decide', { id, ok }); toast(ok ? 'รับรองแล้ว' : 'บันทึกว่าไม่รับรอง'); show('day'); });
+const decide = (b, id, ok) => busy(b, async () => { const r = await api('decide', { id, ok }); toast(ok ? 'รับรองแล้ว' + (r.unsigned ? ` เล่ม ${r.unsigned} วันต้องลงนามใหม่` : '') : 'บันทึกว่าไม่รับรอง'); show('day'); });
 const act = (b, body) => busy(b, async () => { await api('teacher', body); show('teachers'); });
 const copy = async (t, m) => { try { await navigator.clipboard.writeText(t); toast(m); } catch { prompt('คัดลอกข้อความนี้', t); } };
 function unbind(b, id, dev) { if (confirm('ยกเลิกเครื่องนี้ ครูจะต้องขอรหัสใหม่เพื่อผูกอีกครั้ง')) act(b, { id, act: 'unbind', dev }).then(() => { if ($('#dlg').open) closeSheet(); }); }
@@ -200,7 +219,7 @@ function editT(id) {
 function editTime(id) {
   const t = D.teachers.find(x => x.id === id), a = D.att.find(x => x.teacher_id === id && x.day === day) || {};
   sheet(`<form class="stack" id="tf"><h2>แก้เวลา ${esc(t.name)}</h2><p>${longDate(day)}</p><div class="two"><div><label for="ti">เวลามา</label><input type="time" id="ti" value="${a.in_t || ''}"></div><div><label for="to">เวลากลับ</label><input type="time" id="to" value="${a.out_t || ''}"></div></div><div><label for="tn">หมายเหตุในเล่ม</label><input id="tn" maxlength="60" value="${esc(a.note)}"></div><div><label for="tw">เหตุผลที่แก้ (เก็บในประวัติ)</label><input id="tw" required></div><p class="err" role="alert"></p><button class="btn">บันทึก</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
-  $('#tf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('edit', { id, day, in_t: $('#ti').value, out_t: $('#to').value, note: $('#tn').value, why: $('#tw').value }); closeSheet(); toast('แก้เวลาแล้ว'); show('day'); }); };
+  $('#tf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('edit', { id, day, in_t: $('#ti').value, out_t: $('#to').value, note: $('#tn').value, why: $('#tw').value }); closeSheet(); toast(r.unsigned ? 'แก้เวลาแล้ว ผอ. ต้องลงนามวันนี้ใหม่' : 'แก้เวลาแล้ว'); show('day'); }); };
 }
 
 /* ---------- สรุปเดือน ---------- */

@@ -67,10 +67,16 @@ async function drawDay(p, D, d, rs, n, pages, logo, sigs) {
     if (nm) p.text(`(${nm})`, c, 271, 16, { align: 'center', max: 84 }); else { const e = ['(', ['', 48], ')']; p.fill(e, c - p.fillWidth(e, 16, .3) / 2, 271, 16, .3); }
     p.text(pos, c, 279, 16, { align: 'center', max: 84 });
   });
+  const sg = (D.signs || []).find(x => x.day === d);
+  if (sg) {
+    if (sigs.get('dir' + d)) p.img(sigs.get('dir' + d), 138, 249.5, 42, 14); else p.text('ลงนามแล้ว', 159, 262, 14, { align: 'center' });
+    if (sg.on !== d) p.text(`ลงนามเมื่อ ${shortDate(sg.on)} ${+sg.on.slice(0, 4) + 543}`, 154, 285.5, 12, { align: 'center' });   // เซ็นย้อนหลัง: แสดงวันที่เซ็นจริง
+  }
 }
 async function makeBook(D, days, month, stop) {
   const [logo] = await Promise.all([bkImg('logo-book.png'), document.fonts.load('400 20px "TH Sarabun New"', 'ก'), document.fonts.load('700 20px "TH Sarabun New"', 'ก')]);
   const sigs = new Map(await Promise.all(D.teachers.filter(t => t.sig).map(async t => [t.id, await bkImg(t.sig)])));
+  for (const g of D.signs || []) if (g.sig && days.includes(g.day)) sigs.set('dir' + g.day, await bkImg(g.sig));
   const cv = document.createElement('canvas'); cv.width = Math.round(BK.W * BK.K); cv.height = Math.round(BK.H * BK.K);
   const x = cv.getContext('2d'), p = pen(x), out = []; p.ctx = x;
   const page = async (title, draw) => {

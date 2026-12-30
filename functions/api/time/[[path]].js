@@ -24,6 +24,8 @@ const TABLES = [
   `CREATE TABLE IF NOT EXISTS time_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, teacher_id INTEGER NOT NULL, type TEXT NOT NULL, day TEXT NOT NULL, day2 TEXT NOT NULL, in_t TEXT, out_t TEXT, reason TEXT, status TEXT DEFAULT 'wait', created INTEGER, decided INTEGER)`,
   `CREATE TABLE IF NOT EXISTS time_sessions(token_hash TEXT PRIMARY KEY, role TEXT NOT NULL, exp INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS time_tries(k TEXT PRIMARY KEY, n INTEGER, ts INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS time_dirsig(id INTEGER PRIMARY KEY AUTOINCREMENT, sig TEXT NOT NULL, ts INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS time_signs(day TEXT PRIMARY KEY, sig_id INTEGER NOT NULL, name TEXT, ts INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS time_audit(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, who TEXT, action TEXT, detail TEXT)`
 ];
 let ready = false;
@@ -235,6 +237,7 @@ const ROUTES = {
     if (S.sigMode === 'auto') await fillSigs(c, list.filter(t => came.has(t.id)));
     const teachers = list.map(t => ({ id: t.id, name: t.name, active: t.active, ...(S.sigMode === 'auto' && came.has(t.id) && t.sig ? { sig: t.sig } : {}) }));
     return {
+      signs: (await all(c.db, 'SELECT day,ts FROM time_signs WHERE day=?', d)).map(x => ({ day: x.day, on: thDay(x.ts) })),   // ครูเห็นแค่ว่าลงนามแล้ว ไม่ส่งรูปลายเซ็น ผอ.
       view: true, own, leaveOk: lv.ok, teachers, s: { school: S.school, director: S.director, checker: S.checker, sigMode: S.sigMode },
       att: at.filter(a => !own || mine(a.teacher_id)).map(a => mine(a.teacher_id) ? a : { teacher_id: a.teacher_id, day: a.day, in_t: a.in_t, out_t: a.out_t, late: a.late, trip: a.trip ? 1 : null }),
       leaves: lv.list.filter(l => l.s === 'ok' && ids.has(l.n) && (!own || mine(ids.get(l.n)))).map(l => ({ id: ids.get(l.n), type: mine(ids.get(l.n)) ? l.type : '', a: l.a, b: l.b, s: l.s }))
@@ -296,7 +299,9 @@ const ROUTES = {
     if (wantSig) await fillSigs(c, teachers.filter(t => att.some(x => x.teacher_id === t.id && (x.in_t || x.out_t))));
     const ids = await nameIds(c, teachers);
     const reqs = await all(c.db, "SELECT r.id,r.type,r.day,r.day2,r.in_t,r.out_t,r.reason,t.name FROM time_requests r JOIN time_teachers t ON t.id=r.teacher_id WHERE r.status='wait' ORDER BY r.id");
-    return { role: c.role, now: now(), s: c.S, teachers, att, reqs, hasDirector: !!hasDir, leaveOk: lv.ok, leaves: lv.list.filter(l => ids.has(l.n)).map(l => ({ id: ids.get(l.n), type: l.type, a: l.a, b: l.b, s: l.s })) };
+    const signs = await all(c.db, `SELECT s.day,s.ts,s.name${c.q.get('sig') === '1' ? ',d.sig' : ''} FROM time_signs s JOIN time_dirsig d ON d.id=s.sig_id WHERE s.day BETWEEN ? AND ?`, a, b);
+    const left = c.role === 'director' ? (await one(c.db, 'SELECT COUNT(DISTINCT day) n FROM time_att WHERE day<? AND day NOT IN (SELECT day FROM time_signs)', now().day)).n : 0;
+    return { role: c.role, now: now(), signs: signs.map(x => ({ ...x, on: thDay(x.ts) })), unsigned: left, s: c.S, teachers, att, reqs, hasDirector: !!hasDir, leaveOk: lv.ok, leaves: lv.list.filter(l => ids.has(l.n)).map(l => ({ id: ids.get(l.n), type: l.type, a: l.a, b: l.b, s: l.s })) };
   }),
   'POST decide': director(async c => {
     const r = await one(c.db, "SELECT r.*,t.name FROM time_requests r JOIN time_teachers t ON t.id=r.teacher_id WHERE r.id=? AND r.status='wait'", +c.body.id || 0);
@@ -310,6 +315,8 @@ const ROUTES = {
       in_t=COALESCE(?3,in_t), out_t=COALESCE(?4,out_t), in_zone=CASE WHEN ?3 IS NULL THEN in_zone END, out_zone=CASE WHEN ?4 IS NULL THEN out_zone END, late=CASE WHEN ?3 IS NULL THEN late ELSE ?5 END, note='ลืมลงเวลา'`).bind(r.teacher_id, r.day, r.in_t, r.out_t, r.in_t ? lateMin(c.S, r.day, r.in_t) : 0));
     await c.db.batch(q);
     await audit(c, ok ? 'รับรอง' : 'ไม่รับรอง', `${r.name} • ${r.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'} • ${r.day}`);
+    const span = []; for (let d = Date.parse(r.day); d <= Date.parse(r.day2); d += 864e5) span.push(new Date(d).toISOString().slice(0, 10));
+    return { ok: true, unsigned: ok ? await unsign(c, span, 'รับรองเรื่องของ ' + r.name) : 0 };
   }),
   'POST edit': admin(async c => {
     const b = c.body, i = b.in_t || null, o = b.out_t || null, why = text(b.why), note = text(b.note, 60) || null;
@@ -321,6 +328,40 @@ const ROUTES = {
     await run(c.db, `INSERT INTO time_att(teacher_id,day,in_t,out_t,late,note) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(teacher_id,day) DO UPDATE SET
       in_zone=CASE WHEN in_t IS ?3 THEN in_zone END, out_zone=CASE WHEN out_t IS ?4 THEN out_zone END, late=?5, in_t=?3, out_t=?4, note=?6`, t.id, b.day, i, o, i ? lateMin(c.S, b.day, i) : 0, note);
     await audit(c, 'แก้เวลา', `${t.name} • ${b.day} • ${old.in_t || '-'}/${old.out_t || '-'} → ${i || '-'}/${o || '-'} • ${why}`);
+    return { ok: true, unsigned: await unsign(c, [b.day], 'แอดมินแก้เวลาของ ' + t.name) };
+  }),
+
+  /* ===== ผอ. ลงนาม ===== */
+  'GET signs': staff(async c => {
+    const t = now(), rows = await all(c.db, `SELECT a.day, SUM(a.in_t IS NOT NULL OR a.out_t IS NOT NULL) come, SUM(a.late>0) late, SUM(a.trip IS NOT NULL) trip, s.ts, s.name FROM time_att a LEFT JOIN time_signs s ON s.day=a.day WHERE a.day<=? GROUP BY a.day ORDER BY a.day DESC LIMIT 400`, t.day);
+    const g = c.role === 'director' ? await dirSig(c) : null;
+    return { hasSig: !!g, sig: g ? g.sig : '', days: rows.map(r => ({ ...r, on: r.ts ? thDay(r.ts) : null, open: r.day < t.day || t.time >= c.S.outFrom })) };
+  }),
+  'POST sign': director(async c => {
+    const t = now(), days = [...new Set(Array.isArray(c.body.days) ? c.body.days : [])].filter(d => isDay(d) && (d < t.day || (d === t.day && t.time >= c.S.outFrom))).slice(0, 400);
+    if (!days.length) throw new Err('กรุณาเลือกวันที่จะลงนาม');
+    let g = await dirSig(c); if (!g) throw new Err('กรุณาเพิ่มลายเซ็นก่อน');
+    if (!g.id) g = { ...g, id: (await run(c.db, 'INSERT INTO time_dirsig(sig,ts) VALUES(?,?)', g.sig, Date.now())).meta.last_row_id };
+    const has = new Set((await all(c.db, 'SELECT DISTINCT day FROM time_att WHERE day BETWEEN ? AND ?', days.reduce((a, b) => a < b ? a : b), days.reduce((a, b) => a > b ? a : b))).map(x => x.day)), ok = days.filter(d => has.has(d)).sort();
+    if (!ok.length) throw new Err('วันที่เลือกไม่มีการลงเวลา');
+    const r = await c.db.batch(ok.map(d => c.db.prepare('INSERT OR IGNORE INTO time_signs(day,sig_id,name,ts) VALUES(?,?,?,?)').bind(d, g.id, c.S.director, Date.now()))), n = r.reduce((s, x) => s + x.meta.changes, 0);
+    await audit(c, 'ผอ. ลงนามเล่ม', `${n} วัน • ${ok.join(', ')}`);
+    return { signed: n };
+  }),
+  'POST unsign': director(async c => { if (!isDay(c.body.day)) throw new Err('วันที่ไม่ถูกต้อง'); await unsign(c, [c.body.day], 'ผอ. ยกเลิกเอง'); }),
+  'GET dirsig': director(async c => { const g = await dirSig(c); return { sig: g ? g.sig : '', own: !!g && g.own }; }),
+  'POST dirsig': director(async c => {
+    const s = c.body.sig;
+    if (s !== '' && (typeof s !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s) || s.length > 200000)) throw new Err('ลายเซ็นไม่ถูกต้อง');
+    await run(c.db, 'INSERT INTO time_dirsig(sig,ts) VALUES(?,?)', s, Date.now());   // เก็บแบบเพิ่มใหม่ วันที่ลงนามไปแล้วใช้ลายเซ็นเดิม
+    await audit(c, s ? 'ผอ. บันทึกลายเซ็น' : 'ผอ. ลบลายเซ็น', c.S.director);
+  }),
+  'POST mypin': director(async c => {
+    await guard(c, 'l'); const p = await kv(c.db, 'pin_director'), pin = String(c.body.pin || '');
+    if (await pinHash(String(c.body.old || '').slice(0, 64), p.salt) !== p.hash) { await miss(c, 'l'); throw new Err('รหัสเดิมไม่ถูกต้อง'); }
+    if (pin.length < 6 || pin.length > 64) throw new Err('รหัสใหม่ต้องมีอย่างน้อย 6 ตัว');
+    const salt = rand(16); await kvSet(c.db, 'pin_director', { salt, hash: await pinHash(pin, salt) });
+    await run(c.db, "DELETE FROM time_sessions WHERE role='director' AND token_hash<>?", await sha(cookie(c.req, 'bt_admin'))); await audit(c, 'เปลี่ยนรหัส', 'ผอ. เปลี่ยนเอง');
   }),
 
   /* ===== ครูและเครื่อง ===== */
@@ -409,6 +450,19 @@ async function issueCodes(c, ts) {
   }
   await c.db.batch(q); await audit(c, 'ออกรหัสผูกเครื่อง', ts.map(t => t.name).join(', '));
   return out;
+}
+// ผอ. ลงนามรับรองเล่มรายวัน • เวลาในวันนั้นถูกแก้ทีหลัง = ลายเซ็นถูกยกเลิก ต้องตรวจและลงนามใหม่
+const thDay = ts => new Date(ts + 7 * 3600e3).toISOString().slice(0, 10);
+async function unsign(c, days, why) {
+  const hit = (await all(c.db, `SELECT day FROM time_signs WHERE day IN (${days.map(() => '?').join(',')})`, ...days)).map(x => x.day);
+  if (hit.length) { await c.db.batch(hit.map(d => c.db.prepare('DELETE FROM time_signs WHERE day=?').bind(d))); await audit(c, 'ยกเลิกลายเซ็น ผอ.', `${hit.join(', ')} • ${why}`); }
+  return hit.length;
+}
+async function dirSig(c) {
+  const own = await one(c.db, 'SELECT id,sig FROM time_dirsig ORDER BY id DESC LIMIT 1'); if (own && own.sig) return { ...own, own: true };
+  if (own) return null;   // เคยลบไว้
+  try { const r = await one(c.db, "SELECT CASE json_type(v,'$.sigs.director') WHEN 'object' THEN json_extract(v,'$.sigs.director.img') WHEN 'text' THEN json_extract(v,'$.sigs.director') END sig FROM settings WHERE k='main'"); if (r && okSig(r.sig)) return { sig: r.sig, own: false }; } catch (e) { console.error(e); }
+  return null;
 }
 async function login(c, role) {
   const t = rand();
