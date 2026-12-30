@@ -48,7 +48,9 @@ button.punch:active{transform:scale(.98)}
 .li{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--sep)}.li:first-child{border-top:0}
 .li>:first-child{width:76px;font-weight:600}
 .code{text-align:center;font-size:32px!important;letter-spacing:.3em;font-weight:700}
-.sig{width:100%;height:170px;border:2px dashed #a5a5ae;border-radius:14px;background:#fff;touch-action:none}
+.sigbox{position:relative;border:1.5px solid #c9c9d0;border-radius:14px;background:#fff;overflow:hidden}.sigbox canvas{display:block;width:100%;height:auto}.sigbox span{position:absolute;inset:0;display:grid;place-items:center;color:var(--label2);pointer-events:none}.sigbox::after{content:"";position:absolute;left:8%;right:8%;bottom:14%;border-bottom:2px dotted #9a9aa3;pointer-events:none}
+.sl{display:grid;grid-template-columns:78px 1fr;align-items:center;margin:0}.sl input{min-height:44px;padding:0;border:0;accent-color:#0068DB}
+.sig{width:100%;height:auto;aspect-ratio:2;border:2px dashed #a5a5ae;border-radius:14px;background:#fff;touch-action:none}
 dialog{border:0;border-radius:24px;padding:22px;width:min(94vw,520px);max-height:90vh;overflow:auto;color:var(--label);box-shadow:0 20px 60px #0004}
 dialog::backdrop{background:#10101699}
 .big{min-height:66px;width:100%;text-align:left;border:0;border-radius:16px;background:var(--bg);padding:10px 18px}.big b,.big span{display:block}

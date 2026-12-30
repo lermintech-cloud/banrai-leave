@@ -233,10 +233,13 @@ const ROUTES = {
       leaves: lv.list.filter(l => l.s === 'ok' && ids.has(l.n) && (!own || mine(ids.get(l.n)))).map(l => ({ id: ids.get(l.n), type: mine(ids.get(l.n)) ? l.type : '', a: l.a, b: l.b, s: l.s }))
     };
   }),
+  // ลายเซ็นของตัวเองเท่านั้น • เก็บในตารางของระบบลงเวลา ไม่ส่งไปไว้ในระบบลา
+  'GET sig': dev(async c => { const own = !!c.me.sig, m = { ...c.me }; await fillSigs(c, [m]); return { sig: m.sig || '', own }; }),
   'POST sig': dev(async c => {
     const s = c.body.sig;
-    if (typeof s !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s) || s.length > 120000) throw new Err('ลายเซ็นไม่ถูกต้อง');
-    await run(c.db, 'UPDATE time_teachers SET sig=? WHERE id=?', s, c.me.id);
+    if (s !== '' && (typeof s !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s) || s.length > 200000)) throw new Err('ลายเซ็นไม่ถูกต้อง');
+    await run(c.db, 'UPDATE time_teachers SET sig=? WHERE id=?', s || null, c.me.id);
+    await audit(c, s ? 'บันทึกลายเซ็น' : 'ลบลายเซ็น', c.me.name);
   }),
 
   /* ===== เข้าสู่ระบบ แอดมิน / ผอ. ===== */
