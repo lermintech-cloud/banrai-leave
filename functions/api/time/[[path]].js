@@ -225,14 +225,15 @@ const ROUTES = {
     if (wait.n >= 20) throw new Err('มีเรื่องรอรับรองมากเกินไป');
     await run(c.db, 'INSERT INTO time_requests(teacher_id,type,day,day2,in_t,out_t,reason,created) VALUES(?,?,?,?,?,?,?,?)', c.me.id, type, day, day2, type === 'forgot' ? i : null, type === 'forgot' ? o : null, reason, Date.now());
   }),
-  // เล่มสำหรับครู: ของคนอื่นส่งเฉพาะชื่อ เวลา สาย ไปราชการ ลา • ไม่ส่งลายเซ็น ประเภทการลา หมายเหตุ หรือป้ายนอกโรงเรียนของคนอื่น
+  // เล่มสำหรับครู: ของคนอื่นส่งเฉพาะชื่อ เวลา ลายเซ็น (เฉพาะคนที่ลงเวลาวันนั้น) สาย ไปราชการ ลา • ไม่ส่งประเภทการลา หมายเหตุ หรือป้ายนอกโรงเรียนของคนอื่น
   'GET book': dev(async c => {
     const { S, me } = c, d = c.q.get('d'), own = S.teacherBook === 'own';
     if (S.teacherBook === 'off') throw new Err('แอดมินปิดการดูเล่มไว้', 403);
     if (!isDay(d) || d > now().day) throw new Err('วันที่ไม่ถูกต้อง');
-    const [ts, at, lv] = await Promise.all([all(c.db, 'SELECT id,name,active FROM time_teachers ORDER BY ord,id'), all(c.db, 'SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,trip,note FROM time_att WHERE day=?', d), leaves(c, d, d)]);
-    const mine = id => id === me.id, ids = await nameIds(c, ts), teachers = ts.filter(t => !own || mine(t.id));
-    if (S.sigMode === 'auto') { await fillSigs(c, [me]); const t = teachers.find(t => mine(t.id)); if (t) t.sig = me.sig; }
+    const [ts, at, lv] = await Promise.all([all(c.db, 'SELECT id,name,active,sig,leave_id FROM time_teachers ORDER BY ord,id'), all(c.db, 'SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,trip,note FROM time_att WHERE day=?', d), leaves(c, d, d)]);
+    const mine = id => id === me.id, ids = await nameIds(c, ts), list = ts.filter(t => !own || mine(t.id)), came = new Set(at.filter(a => a.in_t || a.out_t).map(a => a.teacher_id));
+    if (S.sigMode === 'auto') await fillSigs(c, list.filter(t => came.has(t.id)));
+    const teachers = list.map(t => ({ id: t.id, name: t.name, active: t.active, ...(S.sigMode === 'auto' && came.has(t.id) && t.sig ? { sig: t.sig } : {}) }));
     return {
       view: true, own, leaveOk: lv.ok, teachers, s: { school: S.school, director: S.director, checker: S.checker, sigMode: S.sigMode },
       att: at.filter(a => !own || mine(a.teacher_id)).map(a => mine(a.teacher_id) ? a : { teacher_id: a.teacher_id, day: a.day, in_t: a.in_t, out_t: a.out_t, late: a.late, trip: a.trip ? 1 : null }),
