@@ -132,11 +132,26 @@ function pickCodes() {
 }
 function showCodes() {
   sheet(`<div class="stack"><h2>รหัสของครู ${CD.length} คน</h2><p>ใช้ได้คนละครั้งเดียว ภายใน 7 วัน <b>พิมพ์หรือส่งให้ครบก่อนปิด</b> เพราะรหัสจะไม่แสดงอีก</p>
-  <button class="btn" onclick="printCodes()">พิมพ์ใบรหัส ตัดแจกรายคน</button>
-  <div class="cl">${CD.map((r, i) => `<div><span class="grow">${esc(r.name)}</span><b>${r.code}</b><button class="btn s l" aria-label="คัดลอกข้อความของ ${esc(r.name)}" onclick="copy(codeMsg(CD[${i}]),'คัดลอกของ ${esc(r.name).replace(/&#39;/g, '')} แล้ว')">คัดลอก</button></div>`).join('')}</div>
+  <div id="ci"><button class="btn g" disabled style="width:100%">กำลังทำรูป...</button></div><button class="btn l" onclick="printCodes()">พิมพ์ใบรหัส ตัดแจกรายคน</button><p class="err" role="alert"></p>
+  <div class="cl">${CD.map((r, i) => `<div><span class="grow">${esc(r.name)}</span><b>${r.code}</b><button class="btn s l" data-i="${i}" disabled aria-label="บันทึกรูปของ ${esc(r.name)}" onclick="saveImgs(this,${i},1)">รูป</button><button class="btn s l" aria-label="คัดลอกข้อความของ ${esc(r.name)}" onclick="copy(codeMsg(CD[${i}]),'คัดลอกของ ${esc(r.name).replace(/&#39;/g, '')} แล้ว')">คัดลอก</button></div>`).join('')}</div>
   <p class="sub">อย่าส่งรหัสทุกคนลงกลุ่มรวม เพราะคนอื่นอาจใช้รหัสผิดคน</p><button class="btn l" onclick="if(confirm('ส่งหรือพิมพ์รหัสครบแล้วใช่ไหม')){CD=[];closeSheet();show('teachers')}">เสร็จแล้ว ปิด</button></div>`);
   $('#dlg').oncancel = e => { if (CD.length) e.preventDefault(); };
+  imgButtons(CD);
 }
+async function imgButtons(list) {
+  try { await makeCards(list); } catch (e) { if (CD === list) $('#dlg .err').textContent = 'ทำรูปไม่สำเร็จ ใช้การพิมพ์หรือคัดลอกแทน'; $('#ci')?.remove(); return; }
+  if (CD !== list || !$('#ci')) return;
+  // มือถือ: เปิดหน้าแชร์เพื่อบันทึกลงคลังภาพ ครั้งละไม่เกิน 10 รูป • คอม: ดาวน์โหลดเป็น ZIP
+  const n = list.length, share = canShareImgs(list[0].file), step = share ? 10 : n;
+  $('#ci').innerHTML = `<div class="stack" style="gap:8px">${Array.from({ length: Math.ceil(n / step) }, (_, k) => { const a = k * step, m = Math.min(step, n - a); return `<button class="btn g" onclick="saveImgs(this,${a},${m})">${share ? (n > step ? `บันทึกรูปคนที่ ${a + 1}–${a + m}` : `บันทึกรูปทั้งหมด ${n} รูป`) : `ดาวน์โหลดรูปทั้งหมด ${n} รูป (ZIP)`}</button>`; }).join('')}</div>`;
+  $$('.cl [data-i]').forEach(b => b.disabled = false);
+}
+const saveImgs = (b, a, m) => busy(b, async () => {
+  const fs = CD.slice(a, a + m).map(r => r.file);
+  if (canShareImgs(fs[0])) { try { await navigator.share({ files: fs }); } catch (e) { if (e.name !== 'AbortError') throw new Error('เปิดหน้าบันทึกรูปไม่ได้ ลองกด "รูป" ทีละคน'); return; } }
+  else if (fs.length === 1) saveFile(fs[0], fs[0].name); else saveFile(await zipFiles(fs), 'รหัสลงเวลาครู.zip');
+  if (m > 1) { b.classList.replace('g', 'l'); if (!b.textContent.endsWith('✓')) b.textContent += ' ✓'; }
+});
 function printCodes() {
   const q = qrcode(0, 'M'); q.addData(location.origin + '/time/'); q.make(); const svg = q.createSvgTag({ scalable: true, margin: 0 });
   const d = document.createElement('div'); d.id = 'slips'; d.innerHTML = CD.map(r => `<div class="slip"><div class="q">${svg}</div><div><b>${esc(r.name)}</b><strong>${r.code}</strong><p>1. สแกน QR ด้วยกล้องมือถือ<br>2. ใส่รหัส 6 หลักนี้ แล้วกดยืนยัน</p><small>ใช้ได้ครั้งเดียว ภายใน 7 วัน</small></div></div>`).join('');
