@@ -2,24 +2,26 @@ let role = null, view = 'day', day = '', month = '', D = null, bookSpan = 'day';
 const NAV = [['day', 'วันนี้'], ['month', 'รายเดือน'], ['book', 'เล่มลงเวลา'], ['sign', 'ผอ. ลงนาม'], ['teachers', 'รายชื่อครู'], ['qr', 'QR ติดโรงเรียน'], ['settings', 'ตั้งค่า'], ['log', 'ประวัติการแก้ไข']];
 const app = $('#app');
 
+let wantSign = location.hash === '#sign';   // มาจากปุ่ม "ผอ. ลงนาม" ในหน้าหลัก
 async function start() {
-  try { const s = await api('session'); role = s.role; if (role) show(view); else loginPage(s.fresh); }
+  try { const s = await api('session'); role = s.role; if (role) { if (wantSign) { view = 'sign'; goneSign(); } show(view); } else loginPage(s.fresh); }
   catch (e) { app.innerHTML = `<p class="err">${esc(e.message)}</p><button class="btn" onclick="start()">ลองใหม่</button>`; }
 }
+const goneSign = () => { wantSign = false; history.replaceState(null, '', location.pathname); };
 /* ---------- เข้าสู่ระบบ ---------- */
 function loginPage(fresh) {
   app.innerHTML = `<form class="card stack" id="lf" style="max-width:420px;width:100%;margin:6vh auto 0"><div class="head"><img src="logo.png" alt="ตราโรงเรียน"><h1 class="title">ระบบลงเวลาครู</h1></div>
-  ${fresh ? '<p>ใช้ครั้งแรก ยืนยันด้วยรหัสผู้ดูแลของระบบลา แล้วตั้งรหัสใหม่สำหรับระบบลงเวลาอย่างน้อย 6 ตัว</p><div><label for="lv">รหัสผู้ดูแลระบบลา</label><input id="lv" type="password" autocomplete="off" required></div>' : `<div><label for="lr">เข้าใช้ในฐานะ</label><select id="lr"><option value="admin">แอดมิน / ธุรการ</option><option value="director">ผู้อำนวยการ</option></select></div>`}
+  ${fresh ? '<p>ใช้ครั้งแรก ยืนยันด้วยรหัสผู้ดูแลของระบบลา แล้วตั้งรหัสใหม่สำหรับระบบลงเวลาอย่างน้อย 6 ตัว</p><div><label for="lv">รหัสผู้ดูแลระบบลา</label><input id="lv" type="password" autocomplete="off" required></div>' : `<div><label for="lr">เข้าใช้ในฐานะ</label><select id="lr"><option value="admin">แอดมิน / ธุรการ</option><option value="director" ${wantSign ? 'selected' : ''}>ผู้อำนวยการ</option></select></div>`}
   <div><label for="lp">${fresh ? 'ตั้งรหัสแอดมิน' : 'รหัส'}</label><input id="lp" type="password" autocomplete="${fresh ? 'new-password' : 'current-password'}" required></div>
   <p class="err" role="alert"></p><button class="btn">${fresh ? 'ตั้งรหัสและเริ่มใช้' : 'เข้าสู่ระบบ'}</button></form>`;
-  $('#lf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await api(fresh ? 'setup' : 'login', { pin: $('#lp').value, leavePin: fresh ? $('#lv').value : undefined, role: fresh ? 'admin' : $('#lr').value }); role = r.role; view = fresh ? 'settings' : 'day'; show(view); }); };
+  $('#lf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await api(fresh ? 'setup' : 'login', { pin: $('#lp').value, leavePin: fresh ? $('#lv').value : undefined, role: fresh ? 'admin' : $('#lr').value }); role = r.role; view = fresh ? 'settings' : wantSign && role === 'director' ? 'sign' : 'day'; goneSign(); show(view); }); };
 }
 async function logout() { await api('logout', {}).catch(() => { }); role = null; start(); }
 
 async function show(v) {
   view = v; document.body.classList.remove('pslips'); $('#slips')?.remove();
   const nav = NAV.filter(n => role === 'admin' || !['teachers', 'qr', 'settings'].includes(n[0]));
-  app.innerHTML = `<header class="row noprint"><img src="logo.png" alt="ตราโรงเรียน" style="height:56px"><div class="grow"><h1 class="title">ระบบลงเวลาครู</h1><p class="sub">${role === 'director' ? 'ผู้อำนวยการ' : 'แอดมิน / ธุรการ'}</p></div><button class="btn s l" onclick="logout()">ออก</button></header>
+  app.innerHTML = `<header class="row noprint"><img src="logo.png" alt="ตราโรงเรียน" style="height:56px"><div class="grow"><h1 class="title">ระบบลงเวลาครู</h1><p class="sub">${role === 'director' ? 'ผู้อำนวยการ' : 'แอดมิน / ธุรการ'}</p></div><a class="btn s l home" href="/">หน้าหลัก</a><button class="btn s l" onclick="logout()">ออก</button></header>
   <nav class="menu noprint" aria-label="เมนู">${nav.map(n => `<button aria-pressed="${v === n[0]}" onclick="show('${n[0]}')">${n[1]}</button>`).join('')}</nav><div id="v" class="stack"><p class="sub">กำลังโหลด...</p></div>`;
   try { await VIEWS[v](); }
   catch (e) { if (e.status === 401) { role = null; return start(); } if (view === v) $('#v').innerHTML = `<p class="err">${esc(e.message)}</p><button class="btn" onclick="show('${v}')">ลองใหม่</button>`; }
@@ -82,7 +84,7 @@ const VIEWS = {
     const info = d => `มา ${d.come || 0} คน${d.late ? ` สาย ${d.late}` : ''}${d.trip ? ` ไปราชการ ${d.trip}` : ''}`, name = d => `${DAY[wd(d)]} ${shortDate(d)} ${+d.slice(0, 4) + 543}`, look = d => `<button type="button" class="btn s l" onclick="day='${d}';bookSpan='day';show('book')">เปิดดู</button>`;
     SIGC = { path: 'dirsig', note: 'ใช้ลงนามในเล่มเมื่อ ผอ. กดลงนามเท่านั้น วันที่ลงนามไปแล้วจะไม่เปลี่ยนตาม', del: 'ลบลายเซ็นนี้ วันที่ลงนามไปแล้วยังอยู่เหมือนเดิม', done: () => show('sign') };
     $('#v').innerHTML = `<h2>ผอ. ลงนามเล่มลงเวลา</h2>
-    ${dir ? `<div class="card row">${r.hasSig ? `<img src="${esc(r.sig)}" alt="ลายเซ็นของ ผอ." style="height:54px;max-width:180px;object-fit:contain">` : ''}<span class="grow">${r.hasSig ? 'ลายเซ็นที่จะใช้' : 'ยังไม่มีลายเซ็น กรุณาเพิ่มก่อนลงนาม'}</span><button class="btn ${r.hasSig ? 'l' : ''}" onclick="sigEdit(this)">${r.hasSig ? 'จัดการลายเซ็น' : 'เพิ่มลายเซ็น'}</button></div>` : '<p class="sub">ลงนามได้เฉพาะเมื่อเข้าด้วยรหัสของ ผอ. หน้านี้แอดมินดูสถานะได้อย่างเดียว</p>'}
+    ${dir ? `<div class="card row">${r.hasSig ? `<img src="${esc(r.sig)}" alt="ลายเซ็นของ ผอ." style="height:54px;max-width:180px;object-fit:contain">` : ''}<span class="grow">${r.hasSig ? 'ลายเซ็นที่จะใช้' : 'ยังไม่มีลายเซ็น กรุณาเพิ่มก่อนลงนาม'}</span><button class="btn ${r.hasSig ? 'l' : ''}" onclick="sigEdit(this)">${r.hasSig ? 'จัดการลายเซ็น' : 'เพิ่มลายเซ็น'}</button></div>` : '<p class="sub">ลงนามได้เฉพาะเมื่อเข้าด้วยรหัสของ ผอ. หน้านี้แอดมินดูสถานะได้อย่างเดียว</p><button class="btn" onclick="wantSign=true;logout()">เข้าด้วยรหัส ผอ. เพื่อลงนาม</button>'}
     <form class="card stack" id="gf"><h3>รอลงนาม ${wait.length} วัน</h3>${wait.length ? `${dir ? `<div class="row"><button type="button" class="btn s l" data-p="1">เลือกทั้งหมด</button><button type="button" class="btn s l" data-p="0">ไม่เลือก</button></div>` : ''}
     <div class="ck sg">${wait.map(d => `<div>${dir ? `<label><input type="checkbox" value="${d.day}" ${d.open ? '' : 'disabled'}><span>${name(d.day)}<small>${d.open ? info(d) : 'ลงนามได้หลังเวลาเลิกงาน'}</small></span></label>` : `<span class="grow">${name(d.day)}<small>${info(d)}</small></span>`}${look(d.day)}</div>`).join('')}</div>${dir ? '<p class="err" role="alert"></p><button class="btn g" id="gg" disabled>เลือกวันที่จะลงนาม</button>' : ''}` : '<p class="sub">ลงนามครบทุกวันแล้ว</p>'}</form>
     ${done.length ? `<div class="card stack"><h3>ลงนามแล้ว ${done.length} วัน</h3><div class="ck sg">${done.map(d => `<div><span class="grow">${name(d.day)}<small>ลงนามเมื่อ ${shortDate(d.on)} ${+d.on.slice(0, 4) + 543}</small></span>${look(d.day)}${dir ? `<button class="btn s r" onclick="if(confirm('ยกเลิกการลงนามวันนี้'))busy(this,async()=>{await api('unsign',{day:'${d.day}'});show('sign')})">ยกเลิก</button>` : ''}</div>`).join('')}</div></div>` : ''}
