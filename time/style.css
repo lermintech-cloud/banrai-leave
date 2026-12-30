@@ -82,12 +82,24 @@ table.t{width:100%;border-collapse:collapse}
 .chip{font-size:14px;font-weight:600;border-radius:9px;padding:3px 10px}.chip.yes{background:#1B7F3A17;color:#146530}.chip.no{background:#D0211C12;color:#B21A16}.chip.mid{background:#FFB4002b;color:#7A4100}
 .acts{margin-top:auto;flex-wrap:nowrap;gap:8px}.sq{padding:0!important;width:44px}
 
+/* ออกรหัสหลายคน */
+@media(max-width:640px){.wide{flex:1 0 100%}}
+.ck{max-height:44vh;overflow:auto;border:1px solid var(--sep);border-radius:14px;padding:4px 12px}
+.ck label{display:flex;align-items:center;gap:12px;min-height:54px;margin:0;color:var(--label);font-size:16px;border-top:1px solid var(--sep);cursor:pointer}.ck label:first-child{border-top:0}
+.ck input{width:24px;height:24px;min-height:0;flex:none;accent-color:#0068DB}.ck small{display:block;font-weight:400;font-size:14px;color:var(--label2)}
+.cl{max-height:42vh;overflow:auto}.cl>div{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--sep)}.cl>div:first-child{border-top:0}.cl b{font-size:20px;letter-spacing:.08em;font-variant-numeric:tabular-nums}
+#slips{display:none}
+
 /* เล่มลงเวลา A4: พลิกทีละหน้า */
 #book{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 0 18px}
 #book img{flex:none;width:min(100%,720px);height:auto;aspect-ratio:210/297;background:#fff;box-shadow:0 4px 24px #0002;scroll-snap-align:center}
 #book img:first-child{margin-left:auto}#book img:last-child{margin-right:auto}
 @page{size:A4;margin:0}
 @media print{
+ body.pslips #app{display:none!important}
+ body.pslips #slips{display:grid;grid-template-columns:1fr 1fr;gap:4mm;padding:10mm;color:#000}
+ .slip{height:51mm;border:.3mm dashed #555;padding:4mm;display:flex;gap:4mm;align-items:center;break-inside:avoid;font-size:12px;line-height:1.5;overflow:hidden}
+ .slip .q{flex:none;width:30mm}.slip svg{width:100%;height:auto;display:block}.slip b{display:block;font-size:15px;line-height:1.35}.slip strong{display:block;font-size:27px;letter-spacing:.12em;line-height:1.4}.slip small{font-size:11px}
  html,body{background:#fff!important;min-height:0}
  .noprint,.toast{display:none!important}.wrap{padding:0;max-width:none}.stack{display:block}#book{overflow:visible}
  #book{display:block!important;overflow:visible;padding:0}#book img{display:block;width:210mm;height:296.8mm;margin:0!important;box-shadow:none;break-after:page}#book img:last-child{break-after:auto}

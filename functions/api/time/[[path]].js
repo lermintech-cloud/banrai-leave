@@ -338,6 +338,12 @@ const ROUTES = {
     if (done.length) await audit(c, 'เพิ่มครู', done.join(', '));
     return { added: done.length, skip };
   }),
+  'POST codes': admin(async c => {
+    const ids = [...new Set((Array.isArray(c.body.ids) ? c.body.ids : []).map(Number))].filter(Number.isInteger).slice(0, 100);
+    const ts = (await all(c.db, 'SELECT id,name,pos FROM time_teachers WHERE active=1 ORDER BY ord,id')).filter(t => ids.includes(t.id));
+    if (!ts.length) throw new Err('กรุณาเลือกครูอย่างน้อย 1 คน');
+    return { list: await issueCodes(c, ts) };
+  }),
   'POST teacher': admin(async c => {
     const b = c.body, t = await one(c.db, 'SELECT * FROM time_teachers WHERE id=?', +b.id || 0); if (!t) throw new Err('ไม่พบครู');
     if (b.act === 'save') {
@@ -367,15 +373,7 @@ const ROUTES = {
       const ids = (await all(c.db, 'SELECT id FROM time_teachers WHERE active=1 ORDER BY ord,id')).map(x => x.id), i = ids.indexOf(t.id), j = b.act === 'up' ? i - 1 : i + 1;
       if (i >= 0 && ids[j]) { [ids[i], ids[j]] = [ids[j], ids[i]]; await c.db.batch(ids.map((id, k) => c.db.prepare('UPDATE time_teachers SET ord=? WHERE id=?').bind(k + 1, id))); }
     } else if (b.act === 'code') {
-      // รหัสผูกเครื่อง 6 หลัก ใช้ได้ครั้งเดียว อายุ 7 วัน เก็บเป็นแฮช
-      for (let k = 0; k < 5; k++) {
-        const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0'), h = await sha('code' + code);
-        if (await one(c.db, 'SELECT id FROM time_teachers WHERE code_hash=?', h)) continue;
-        await run(c.db, 'UPDATE time_teachers SET code_hash=?,code_exp=? WHERE id=?', h, Date.now() + 7 * 864e5, t.id);
-        await audit(c, 'ออกรหัสผูกเครื่อง', t.name);
-        return { code, name: t.name };
-      }
-      throw new Err('ออกรหัสไม่สำเร็จ กรุณาลองใหม่');
+      return (await issueCodes(c, [t]))[0];
     } else if (b.act === 'unbind') { await run(c.db, 'DELETE FROM time_devices WHERE id=? AND teacher_id=?', +b.dev || 0, t.id); await audit(c, 'ยกเลิกเครื่อง', t.name); }
     else throw new Err('คำสั่งไม่ถูกต้อง');
   }),
@@ -394,6 +392,16 @@ const ROUTES = {
   }),
   'GET audit': staff(async c => ({ list: await all(c.db, 'SELECT ts,who,action,detail FROM time_audit ORDER BY id DESC LIMIT 100') }))
 };
+// รหัสผูกเครื่อง 6 หลัก ใช้ได้ครั้งเดียว อายุ 7 วัน เก็บเป็นแฮช • ออกใหม่แล้วรหัสเดิมของคนนั้นใช้ไม่ได้
+async function issueCodes(c, ts) {
+  const used = new Set((await all(c.db, 'SELECT code_hash h FROM time_teachers WHERE code_hash IS NOT NULL')).map(x => x.h)), exp = Date.now() + 7 * 864e5, out = [], q = [];
+  for (const t of ts) {
+    let code, h; do { code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0'); h = await sha('code' + code); } while (used.has(h));
+    used.add(h); out.push({ id: t.id, name: t.name, code }); q.push(c.db.prepare('UPDATE time_teachers SET code_hash=?,code_exp=? WHERE id=? AND active=1').bind(h, exp, t.id));
+  }
+  await c.db.batch(q); await audit(c, 'ออกรหัสผูกเครื่อง', ts.map(t => t.name).join(', '));
+  return out;
+}
 async function login(c, role) {
   const t = rand();
   await run(c.db, 'DELETE FROM time_sessions WHERE exp<?', Date.now());

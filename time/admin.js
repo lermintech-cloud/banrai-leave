@@ -17,7 +17,7 @@ function loginPage(fresh) {
 async function logout() { await api('logout', {}).catch(() => { }); role = null; start(); }
 
 async function show(v) {
-  view = v;
+  view = v; document.body.classList.remove('pslips'); $('#slips')?.remove();
   const nav = NAV.filter(n => role === 'admin' || !['teachers', 'qr', 'settings'].includes(n[0]));
   app.innerHTML = `<header class="row noprint"><img src="logo.png" alt="ตราโรงเรียน" style="height:56px"><div class="grow"><h1 class="title">ระบบลงเวลาครู</h1><p class="sub">${role === 'director' ? 'ผู้อำนวยการ' : 'แอดมิน / ธุรการ'}</p></div><button class="btn s l" onclick="logout()">ออก</button></header>
   <nav class="menu noprint" aria-label="เมนู">${nav.map(n => `<button aria-pressed="${v === n[0]}" onclick="show('${n[0]}')">${n[1]}</button>`).join('')}</nav><div id="v" class="stack"><p class="sub">กำลังโหลด...</p></div>`;
@@ -78,7 +78,7 @@ const VIEWS = {
 
   async teachers() {
     TS = await api('teachers'); const on = TS.teachers.filter(t => t.active), off = TS.teachers.filter(t => !t.active), n = f => on.filter(f).length;
-    $('#v').innerHTML = `<div class="row"><h2 class="grow">รายชื่อครู ${on.length} คน</h2><button class="btn l" onclick="addMany()">เพิ่มหลายคน</button><button class="btn" onclick="addOne()">เพิ่มครู</button></div>
+    $('#v').innerHTML = `<div class="row"><h2 class="grow wide">รายชื่อครู ${on.length} คน</h2><button class="btn l" onclick="pickCodes()">ออกรหัสหลายคน</button><button class="btn l" onclick="addMany()">เพิ่มหลายคน</button><button class="btn" onclick="addOne()">เพิ่มครู</button></div>
     <p class="sub">${TS.linked ? 'ใช้ร่วมกันทั้งระบบลงเวลาและระบบลา เพิ่ม แก้ หรือปิดใช้ที่นี่ที่เดียว' : 'ยังเชื่อมรายชื่อกับระบบลาไม่ได้ รายชื่อนี้ใช้เฉพาะระบบลงเวลา'}</p>
     <div class="row" style="flex-wrap:nowrap"><input id="tq" type="search" aria-label="ค้นหาครู" placeholder="ค้นหาชื่อหรือตำแหน่ง" oninput="filterT()"><select id="tf" aria-label="กรองรายชื่อ" onchange="filterT()" style="width:auto;max-width:46%"><option value="">ทั้งหมด (${on.length})</option><option value="nodev">ยังไม่ผูกเครื่อง (${n(t => !devs(t).length)})</option><option value="nosig">ยังไม่มีลายเซ็น (${n(t => !t.sig)})</option></select></div>
     <div class="people">${on.map((t, i) => person(t, i, on.length)).join('') || '<div class="card">ยังไม่มีรายชื่อครู กด "เพิ่มครู" เพื่อเริ่ม</div>'}</div><p class="sub" id="tn" hidden>ไม่พบครูที่ค้นหา</p>
@@ -117,8 +117,34 @@ const decide = (b, id, ok) => busy(b, async () => { await api('decide', { id, ok
 const act = (b, body) => busy(b, async () => { await api('teacher', body); show('teachers'); });
 const copy = async (t, m) => { try { await navigator.clipboard.writeText(t); toast(m); } catch { prompt('คัดลอกข้อความนี้', t); } };
 function unbind(b, id, dev) { if (confirm('ยกเลิกเครื่องนี้ ครูจะต้องขอรหัสใหม่เพื่อผูกอีกครั้ง')) act(b, { id, act: 'unbind', dev }).then(() => { if ($('#dlg').open) closeSheet(); }); }
+const codeMsg = r => `${r.name}\nรหัสผูกเครื่องลงเวลา: ${r.code}\nเปิดลิงก์นี้แล้วใส่รหัส (ใช้ได้ครั้งเดียว ภายใน 7 วัน)\n${location.origin}/time/?openExternalBrowser=1`;
+/* ออกรหัสหลายคนพร้อมกัน */
+let CD = [];
+function pickCodes() {
+  const on = TS.teachers.filter(t => t.active), st = t => devs(t).length ? 'ผูกเครื่องแล้ว' : t.code_exp > Date.now() ? 'ออกรหัสแล้ว รอผูก' : 'ยังไม่ผูกเครื่อง', fresh = t => !devs(t).length && !(t.code_exp > Date.now());
+  sheet(`<form class="stack" id="cf"><h2>ออกรหัสหลายคน</h2><p class="sub">เลือกคนที่ยังไม่มีรหัสไว้ให้แล้ว ถ้าเลือกคนที่รอผูกอยู่ รหัสเดิมจะใช้ไม่ได้</p>
+  <div class="row"><button type="button" class="btn s l" data-p="1">ยังไม่มีรหัส</button><button type="button" class="btn s l" data-p="2">ทุกคน</button><button type="button" class="btn s l" data-p="0">ไม่เลือก</button></div>
+  <div class="ck">${on.map(t => `<label><input type="checkbox" value="${t.id}" data-f="${fresh(t) ? 1 : 0}" ${fresh(t) ? 'checked' : ''}><span>${esc(t.name)}<small>${st(t)}</small></span></label>`).join('') || '<p>ยังไม่มีรายชื่อครู</p>'}</div>
+  <p class="err" role="alert"></p><button class="btn" id="cg"></button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
+  const bx = $$('.ck input'), up = () => { const n = bx.filter(x => x.checked).length; $('#cg').textContent = n ? `ออกรหัส ${n} คน` : 'ยังไม่ได้เลือกใคร'; $('#cg').disabled = !n; }; up();
+  bx.forEach(x => x.onchange = up); $$('#cf [data-p]').forEach(b => b.onclick = () => { bx.forEach(x => x.checked = b.dataset.p === '2' || (b.dataset.p === '1' && x.dataset.f === '1')); up(); });
+  $('#cf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { CD = (await api('codes', { ids: bx.filter(x => x.checked).map(x => +x.value) })).list; showCodes(); }); };
+}
+function showCodes() {
+  sheet(`<div class="stack"><h2>รหัสของครู ${CD.length} คน</h2><p>ใช้ได้คนละครั้งเดียว ภายใน 7 วัน <b>พิมพ์หรือส่งให้ครบก่อนปิด</b> เพราะรหัสจะไม่แสดงอีก</p>
+  <button class="btn" onclick="printCodes()">พิมพ์ใบรหัส ตัดแจกรายคน</button>
+  <div class="cl">${CD.map((r, i) => `<div><span class="grow">${esc(r.name)}</span><b>${r.code}</b><button class="btn s l" aria-label="คัดลอกข้อความของ ${esc(r.name)}" onclick="copy(codeMsg(CD[${i}]),'คัดลอกของ ${esc(r.name).replace(/&#39;/g, '')} แล้ว')">คัดลอก</button></div>`).join('')}</div>
+  <p class="sub">อย่าส่งรหัสทุกคนลงกลุ่มรวม เพราะคนอื่นอาจใช้รหัสผิดคน</p><button class="btn l" onclick="if(confirm('ส่งหรือพิมพ์รหัสครบแล้วใช่ไหม')){CD=[];closeSheet();show('teachers')}">เสร็จแล้ว ปิด</button></div>`);
+  $('#dlg').oncancel = e => { if (CD.length) e.preventDefault(); };
+}
+function printCodes() {
+  const q = qrcode(0, 'M'); q.addData(location.origin + '/time/'); q.make(); const svg = q.createSvgTag({ scalable: true, margin: 0 });
+  const d = document.createElement('div'); d.id = 'slips'; d.innerHTML = CD.map(r => `<div class="slip"><div class="q">${svg}</div><div><b>${esc(r.name)}</b><strong>${r.code}</strong><p>1. สแกน QR ด้วยกล้องมือถือ<br>2. ใส่รหัส 6 หลักนี้ แล้วกดยืนยัน</p><small>ใช้ได้ครั้งเดียว ภายใน 7 วัน</small></div></div>`).join('');
+  $('#slips')?.remove(); document.body.append(d); document.body.classList.add('pslips');
+  print();   // ล้างใบรหัสตอนเปลี่ยนหน้า ไม่ล้างตอน afterprint เพราะบางมือถือแจ้งก่อนพิมพ์เสร็จ
+}
 const code = (b, id) => busy(b, async () => {
-  const r = await api('teacher', { id, act: 'code' }), msg = `${r.name}\nรหัสผูกเครื่องลงเวลา: ${r.code}\nเปิดลิงก์นี้แล้วใส่รหัส (ใช้ได้ครั้งเดียว ภายใน 7 วัน)\n${location.origin}/time/?openExternalBrowser=1`;
+  const r = await api('teacher', { id, act: 'code' }), msg = codeMsg(r);
   sheet(`<div class="stack"><h2>รหัสของ ${esc(r.name)}</h2><p class="code">${r.code}</p><p>ใช้ได้ครั้งเดียว ภายใน 7 วัน ส่งให้เจ้าตัวเท่านั้น รหัสจะไม่แสดงอีกหลังปิดหน้านี้</p><button class="btn" id="cp">คัดลอกข้อความส่งครู</button><button class="btn l" onclick="closeSheet();show('teachers')">ปิด</button></div>`);
   $('#cp').onclick = () => copy(msg, 'คัดลอกแล้ว');
 });
