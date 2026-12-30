@@ -12,6 +12,7 @@ const DEFAULTS = {
   gpsMode: 'always', // always = เช็คตำแหน่งทุกครั้ง, first = เช็คแค่ครั้งแรกของแต่ละเครื่อง
   lateAfter: '08:30',
   outFrom: '16:30',
+  teaseOn: true, teaseFrom: 'ระบบลงเวลา', // ข้อความแซวเมื่อครูลืมกด (เห็นเฉพาะเจ้าตัว)
   teacherBook: 'all', // ครูดูเล่ม: all = ทั้งเล่ม, own = เฉพาะของตัวเอง, off = ปิด
   sigMode: 'auto',  // blank = พิมพ์แล้วเซ็นเอง, auto = ใส่ลายเซ็นของครูเมื่อลงเวลา
 };
@@ -161,7 +162,7 @@ const norm = s => text(s, 120).replace(/\s+/g, ' ');
 
 /* ---------- คำสั่ง ---------- */
 const pub = run => ({ run }), dev = run => ({ run, device: true }), staff = run => ({ run, role: 'any' }), admin = run => ({ run, role: 'admin' }), director = run => ({ run, role: 'director' });
-const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, gpsMode: S.gpsMode, placed: S.lat != null });
+const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, gpsMode: S.gpsMode, tease: S.teaseOn ? S.teaseFrom : '', placed: S.lat != null });
 
 const ROUTES = {
   /* ===== ครู ===== */
@@ -169,7 +170,7 @@ const ROUTES = {
     const me = await device(c), t = now();
     if (!me) return { bound: false, s: pubS(c.S) };
     const hist = await all(c.db, 'SELECT day,in_t,out_t,in_zone,out_zone,late,trip FROM time_att WHERE teacher_id=? ORDER BY day DESC LIMIT 30', me.id);
-    const reqs = await all(c.db, 'SELECT id,type,day,day2,status FROM time_requests WHERE teacher_id=? ORDER BY id DESC LIMIT 5', me.id);
+    const reqs = await all(c.db, 'SELECT id,type,day,day2,in_t,status FROM time_requests WHERE teacher_id=? ORDER BY id DESC LIMIT 5', me.id);
     if (c.S.sigMode === 'auto') await fillSigs(c, [me]);
     // ต่ออายุการจำเครื่องทุกครั้งที่ใช้งาน
     return json({ bound: true, needGps: await needGps(c, me), name: me.name, hasSig: !!me.sig, now: t, today: hist.find(h => h.day === t.day) || null, hist, reqs, s: pubS(c.S) }, 200, { 'set-cookie': setCookie(c.url, 'bt_dev', cookie(c.req, 'bt_dev'), YEAR) });
@@ -220,6 +221,7 @@ const ROUTES = {
     const i = isTime(b.in_t) ? b.in_t : null, o = isTime(b.out_t) ? b.out_t : null;
     if (type === 'forgot') {
       if (day > t.day) throw new Err('เลือกวันล่วงหน้าไม่ได้');
+      if (day === t.day && ((i && i > t.time) || (o && o > t.time))) throw new Err('ใส่เวลาที่ยังมาไม่ถึงไม่ได้');
       if (!i && !o) throw new Err('กรุณากรอกเวลามาหรือเวลากลับ');
       if (i && o && i >= o) throw new Err('เวลากลับต้องหลังเวลามา');
     }
@@ -298,25 +300,18 @@ const ROUTES = {
       leaves(c, a, b), kv(c.db, 'pin_director')]);
     if (wantSig) await fillSigs(c, teachers.filter(t => att.some(x => x.teacher_id === t.id && (x.in_t || x.out_t))));
     const ids = await nameIds(c, teachers);
-    const reqs = await all(c.db, "SELECT r.id,r.type,r.day,r.day2,r.in_t,r.out_t,r.reason,t.name FROM time_requests r JOIN time_teachers t ON t.id=r.teacher_id WHERE r.status='wait' ORDER BY r.id");
+    const reqs = await all(c.db, "SELECT r.id,r.type,r.day,r.day2,r.in_t,r.out_t,r.reason,t.name,a.in_t pressed FROM time_requests r JOIN time_teachers t ON t.id=r.teacher_id LEFT JOIN time_att a ON a.teacher_id=r.teacher_id AND a.day=r.day WHERE r.status='wait' ORDER BY r.id");
     const signs = await all(c.db, `SELECT s.day,s.ts,s.name${c.q.get('sig') === '1' ? ',d.sig' : ''} FROM time_signs s JOIN time_dirsig d ON d.id=s.sig_id WHERE s.day BETWEEN ? AND ?`, a, b);
     const left = c.role === 'director' ? (await one(c.db, 'SELECT COUNT(DISTINCT day) n FROM time_att WHERE day<? AND day NOT IN (SELECT day FROM time_signs)', now().day)).n : 0;
     return { role: c.role, now: now(), signs: signs.map(x => ({ ...x, on: thDay(x.ts) })), unsigned: left, s: c.S, teachers, att, reqs, hasDirector: !!hasDir, leaveOk: lv.ok, leaves: lv.list.filter(l => ids.has(l.n)).map(l => ({ id: ids.get(l.n), type: l.type, a: l.a, b: l.b, s: l.s })) };
   }),
-  'POST decide': director(async c => {
-    const r = await one(c.db, "SELECT r.*,t.name FROM time_requests r JOIN time_teachers t ON t.id=r.teacher_id WHERE r.id=? AND r.status='wait'", +c.body.id || 0);
-    if (!r) throw new Err('เรื่องนี้ถูกพิจารณาไปแล้ว');
-    const ok = c.body.ok === true, q = [c.db.prepare("UPDATE time_requests SET status=?,decided=? WHERE id=? AND status='wait'").bind(ok ? 'ok' : 'no', Date.now(), r.id)];
-    if (ok && r.type === 'trip') for (let d = Date.parse(r.day); d <= Date.parse(r.day2); d += 864e5) {
-      const day = new Date(d).toISOString().slice(0, 10); if (r.day !== r.day2 && !weekday(day)) continue;
-      q.push(c.db.prepare('INSERT INTO time_att(teacher_id,day,trip) VALUES(?,?,?) ON CONFLICT(teacher_id,day) DO UPDATE SET trip=excluded.trip').bind(r.teacher_id, day, r.reason));
-    }
-    if (ok && r.type === 'forgot') q.push(c.db.prepare(`INSERT INTO time_att(teacher_id,day,in_t,out_t,late,note) VALUES(?1,?2,?3,?4,?5,'ลืมลงเวลา') ON CONFLICT(teacher_id,day) DO UPDATE SET
-      in_t=COALESCE(?3,in_t), out_t=COALESCE(?4,out_t), in_zone=CASE WHEN ?3 IS NULL THEN in_zone END, out_zone=CASE WHEN ?4 IS NULL THEN out_zone END, late=CASE WHEN ?3 IS NULL THEN late ELSE ?5 END, note='ลืมลงเวลา'`).bind(r.teacher_id, r.day, r.in_t, r.out_t, r.in_t ? lateMin(c.S, r.day, r.in_t) : 0));
-    await c.db.batch(q);
-    await audit(c, ok ? 'รับรอง' : 'ไม่รับรอง', `${r.name} • ${r.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'} • ${r.day}`);
-    const span = []; for (let d = Date.parse(r.day); d <= Date.parse(r.day2); d += 864e5) span.push(new Date(d).toISOString().slice(0, 10));
-    return { ok: true, unsigned: ok ? await unsign(c, span, 'รับรองเรื่องของ ' + r.name) : 0 };
+  'POST decide': director(c => decideOne(c, c.body.id, c.body.ok === true)),
+  // รับรองเรื่องลืมลงเวลาหลายคนพร้อมกัน
+  'POST decideall': director(async c => {
+    const ids = [...new Set(Array.isArray(c.body.ids) ? c.body.ids : [])].slice(0, 60); let done = 0, unsigned = 0;
+    for (const id of ids) { const r = await one(c.db, "SELECT id FROM time_requests WHERE id=? AND type='forgot' AND status='wait'", +id || 0); if (!r) continue; unsigned += (await decideOne(c, r.id, true)).unsigned; done++; }
+    if (!done) throw new Err('ไม่มีเรื่องที่รอรับรอง');
+    return { done, unsigned };
   }),
   'POST edit': admin(async c => {
     const b = c.body, i = b.in_t || null, o = b.out_t || null, why = text(b.why), note = text(b.note, 60) || null;
@@ -435,6 +430,8 @@ const ROUTES = {
     if (s.max < s.near) throw new Err('ระยะไกลสุดต้องไม่น้อยกว่าระยะในโรงเรียน');
     if ('lat' in b) { const la = b.lat, ln = b.lng; if (!Number.isFinite(la) || !Number.isFinite(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180) throw new Err('ตำแหน่งไม่ถูกต้อง'); s.lat = la; s.lng = ln; }
     if ('gpsMode' in b && b.gpsMode !== s.gpsMode) { s.gpsMode = b.gpsMode === 'first' ? 'first' : 'always'; await audit(c, 'เปลี่ยนการเช็คตำแหน่ง', s.gpsMode === 'first' ? 'เช็คแค่ครั้งแรก' : 'เช็คทุกครั้ง'); }
+    if ('teaseOn' in b) s.teaseOn = b.teaseOn === true || b.teaseOn === 'on';
+    if ('teaseFrom' in b) s.teaseFrom = text(b.teaseFrom, 60) || DEFAULTS.teaseFrom;
     if ('teacherBook' in b) s.teacherBook = ['all', 'own', 'off'].includes(b.teacherBook) ? b.teacherBook : 'off';
     if ('sigMode' in b) s.sigMode = b.sigMode === 'auto' ? 'auto' : 'blank';
     await kvSet(c.db, 'main', s); await audit(c, 'แก้ตั้งค่า', Object.keys(b).join(', '));
@@ -463,6 +460,22 @@ async function dirSig(c) {
   if (own) return null;   // เคยลบไว้
   try { const r = await one(c.db, "SELECT CASE json_type(v,'$.sigs.director') WHEN 'object' THEN json_extract(v,'$.sigs.director.img') WHEN 'text' THEN json_extract(v,'$.sigs.director') END sig FROM settings WHERE k='main'"); if (r && okSig(r.sig)) return { sig: r.sig, own: false }; } catch (e) { console.error(e); }
   return null;
+}
+// ผอ. พิจารณา 1 เรื่อง
+async function decideOne(c, id, ok) {
+    const r = await one(c.db, "SELECT r.*,t.name FROM time_requests r JOIN time_teachers t ON t.id=r.teacher_id WHERE r.id=? AND r.status='wait'", +id || 0);
+    if (!r) throw new Err('เรื่องนี้ถูกพิจารณาไปแล้ว');
+    const q = [c.db.prepare("UPDATE time_requests SET status=?,decided=? WHERE id=? AND status='wait'").bind(ok ? 'ok' : 'no', Date.now(), r.id)];
+    if (ok && r.type === 'trip') for (let d = Date.parse(r.day); d <= Date.parse(r.day2); d += 864e5) {
+      const day = new Date(d).toISOString().slice(0, 10); if (r.day !== r.day2 && !weekday(day)) continue;
+      q.push(c.db.prepare('INSERT INTO time_att(teacher_id,day,trip) VALUES(?,?,?) ON CONFLICT(teacher_id,day) DO UPDATE SET trip=excluded.trip').bind(r.teacher_id, day, r.reason));
+    }
+    if (ok && r.type === 'forgot') q.push(c.db.prepare(`INSERT INTO time_att(teacher_id,day,in_t,out_t,late,note) VALUES(?1,?2,?3,?4,?5,'ลืมลงเวลา') ON CONFLICT(teacher_id,day) DO UPDATE SET
+      in_t=COALESCE(?3,in_t), out_t=COALESCE(?4,out_t), in_zone=CASE WHEN ?3 IS NULL THEN in_zone END, out_zone=CASE WHEN ?4 IS NULL THEN out_zone END, late=CASE WHEN ?3 IS NULL THEN late ELSE ?5 END, note='ลืมลงเวลา'`).bind(r.teacher_id, r.day, r.in_t, r.out_t, r.in_t ? lateMin(c.S, r.day, r.in_t) : 0));
+    await c.db.batch(q);
+    await audit(c, ok ? 'รับรอง' : 'ไม่รับรอง', `${r.name} • ${r.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'} • ${r.day}`);
+    const span = []; for (let d = Date.parse(r.day); d <= Date.parse(r.day2); d += 864e5) span.push(new Date(d).toISOString().slice(0, 10));
+    return { ok: true, unsigned: ok ? await unsign(c, span, 'รับรองเรื่องของ ' + r.name) : 0 };
 }
 async function login(c, role) {
   const t = rand();

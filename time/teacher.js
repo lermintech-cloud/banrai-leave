@@ -36,10 +36,11 @@ function render() {
   else if (t.out_t) box = `<div class="punch wait" role="status">${OK}<b>ลงเวลาครบแล้ว</b></div>`;
   else if (late) box = `<button class="punch out" onclick="askOut()">${HOME}<b>ลงเวลากลับ</b><span>${t.in_t ? 'แตะตอนเลิกงาน' : 'วันนี้ยังไม่มีเวลามา'}</span></button>`;
   else if (t.in_t) box = `<div class="punch wait" role="status">${OK}<b>ลงเวลามาแล้ว</b><span>ลงเวลากลับได้ตั้งแต่ ${s.outFrom} น.</span></div>`;
-  else box = `<button class="punch" id="pin" onclick="punch('in',this)">${IN}<b>ลงเวลามา</b><span>แตะครั้งเดียว เสร็จเลย</span></button>`;
+  else box = `<button class="punch" id="pin" onclick="pressIn(this)">${IN}<b>ลงเวลามา</b><span>แตะครั้งเดียว เสร็จเลย</span></button>`;
+  const wait = M.reqs.find(r => r.type === 'forgot' && r.status === 'wait' && r.in_t && r.day === c.slice(0, 10));
   const home = `<div class="clock"><p>${longDate(c.slice(0, 10))}</p><b id="clk">${time}</b></div>${box}
   <p class="err" id="msg" role="alert" style="text-align:center"></p>
-  <div class="two">${[['เวลามา', t.in_t, t.in_zone, t.late], ['เวลากลับ', t.out_t, t.out_zone]].map(x => `<div class="card time"><span class="sub">${x[0]}</span><b>${x[1] || '–'}</b>${x[1] ? `<span class="pill ${x[3] ? 'late' : 'ok'}">${x[3] ? `สาย ${x[3]} นาที` : x[2] === 'out' ? '' : 'เรียบร้อย'}</span>${x[2] === 'out' ? '<span class="pill trip" style="margin:0">นอกโรงเรียน</span>' : ''}` : ''}</div>`).join('')}</div>
+  <div class="two">${[['เวลามา', t.in_t, t.in_zone, t.late], ['เวลากลับ', t.out_t, t.out_zone]].map(x => `<div class="card time"><span class="sub">${x[0]}</span><b>${x[1] || '–'}</b>${x[1] ? `<span class="pill ${x[3] ? 'late' : 'ok'}">${x[3] && wait ? `รอรับรอง ${wait.in_t}` : x[3] ? `สาย ${x[3]} นาที` : x[2] === 'out' ? '' : 'เรียบร้อย'}</span>${x[2] === 'out' ? '<span class="pill trip" style="margin:0">นอกโรงเรียน</span>' : ''}` : ''}</div>`).join('')}</div>
   <p class="sub" style="text-align:center">${M.needGps ? `ในระยะ ${s.near} เมตรนับว่าอยู่ในโรงเรียน` : 'กรุณาลงเวลาเมื่อถึงโรงเรียน ระบบไม่ได้เช็คตำแหน่ง'}</p>
   ${s.sigMode === 'auto' && !M.hasSig ? `<div class="card row"><span class="grow">ยังไม่มีลายเซ็นในเล่ม</span><button class="btn s" onclick="sigEdit(this)">เพิ่มลายเซ็น</button></div>` : ''}<button class="btn l" onclick="other()">ไปราชการ / ลืมลงเวลา / ลา</button>`;
   const hist = `<h1>เวลาของฉัน</h1>${s.sigMode === 'auto' ? `<div class="card row"><span class="grow">${M.hasSig ? 'มีลายเซ็นสำหรับใส่ในเล่มแล้ว' : 'ยังไม่มีลายเซ็นสำหรับพิมพ์ลงเล่ม'}</span><button class="btn s ${M.hasSig ? 'l' : ''}" onclick="sigEdit(this)">${M.hasSig ? 'จัดการลายเซ็น' : 'เพิ่มลายเซ็น'}</button></div>` : ''}
@@ -50,6 +51,26 @@ function render() {
 }
 const tags = h => h.trip ? '<span class="pill trip">ไปราชการ</span>' : h.late ? '<span class="pill late">สาย</span>' : h.in_zone === 'out' || h.out_zone === 'out' ? '<span class="pill trip">นอกโรงเรียน</span>' : '<span class="pill ok">ปกติ</span>';
 
+/* กดหลังเวลาสาย: ถามก่อนว่าเพิ่งมาถึง หรือมาแล้วแต่ลืมกด • เวลาที่กดจริงบันทึกไว้เสมอ เวลาที่มาถึงใช้เมื่อ ผอ. รับรอง */
+const TEASE = ['มาถึงก่อนใคร แต่มือถือยังไม่ตื่นใช่ไหมครับ 😄', 'ตัวมาแล้ว ใจมาแล้ว เหลือแค่นิ้วยังไม่ได้กดครับ', 'พรุ่งนี้กดก่อนชงกาแฟนะครับ กาแฟไม่หนีไปไหน ☕', 'ลืมกดไม่เป็นไรครับ อย่าลืมกลับบ้านก็พอ', 'ขยันจนลืมลงเวลา แบบนี้โกรธไม่ลงครับ 😊', 'ปุ่มเขียวฝากบอกว่าคิดถึงครับ พรุ่งนี้มากดเช้า ๆ นะ', 'มาเช้าทุกวัน แต่ปุ่มไม่เคยรู้เลยครับ 😆'];
+function pressIn(btn) {
+  const c = clock(), now = c.slice(11, 16), w = wd(c.slice(0, 10));
+  if (!(w % 6) || now <= M.s.lateAfter) return punch('in', btn);
+  sheet(`<div class="stack"><h2>เลย ${M.s.lateAfter} น. แล้ว</h2><button class="btn g" style="min-height:64px;font-size:19px" onclick="forgotIn()">มาถึงแล้ว แต่ลืมกด</button><button class="btn l" style="min-height:56px" onclick="closeSheet();punch('in',$('#pin'))">เพิ่งมาถึง</button><button class="btn l" onclick="closeSheet()">ปิด</button></div>`);
+}
+function forgotIn() {
+  const l = +M.s.lateAfter.slice(0, 2) * 60 + +M.s.lateAfter.slice(3), f = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  sheet(`<form class="stack" id="ff"><h2>มาถึงโรงเรียนจริงกี่โมง</h2><div class="chips">${[75, 60, 45, 30, 15, 5].map(d => `<button type="button" onclick="$('#ft').value='${f(l - d)}';$$('.chips button').forEach(b=>b.setAttribute('aria-pressed',b===this))" aria-pressed="false">${f(l - d)}</button>`).join('')}</div>
+  <div><label for="ft">หรือใส่เวลาเอง</label><input type="time" id="ft" max="${clock().slice(11, 16)}" required></div><p class="sub">ผอ. จะเห็นทั้งเวลานี้และเวลาที่กดจริง เมื่อรับรองแล้วเล่มจะใช้เวลาที่มาถึง</p><p class="err" role="alert"></p><button class="btn g">ลงเวลาและส่งให้ ผอ. รับรอง</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
+  $('#ff').onsubmit = e => { e.preventDefault(); const t = $('#ft').value, day = clock().slice(0, 10); busy(e.submitter, async () => {
+    if (t >= clock().slice(11, 16)) throw new Error('เวลาที่มาถึงต้องก่อนเวลาตอนนี้');
+    const p = M.needGps ? await locate() : {}; await api('punch', { kind: 'in', ...p });
+    try { await api('request', { type: 'forgot', day, in_t: t, reason: 'มาถึงแล้วแต่ลืมกดลงเวลา' }); } catch (x) { closeSheet(); await load(); return toast('ลงเวลาแล้ว แต่ส่งเรื่องไม่สำเร็จ กรุณาแจ้งลืมลงเวลาอีกครั้ง'); }
+    await load();
+    if (!M.s.tease) { closeSheet(); return toast('ลงเวลาแล้ว รอ ผอ. รับรอง'); }
+    sheet(`<div class="stack" style="text-align:center"><p style="font-size:24px;font-weight:700;line-height:1.5">${TEASE[Math.floor(Math.random() * TEASE.length)]}</p><p class="sub">จาก ${esc(M.s.tease)}</p><p>ลงเวลาแล้ว ส่งเวลา ${t} น. ให้ ผอ. รับรองเรียบร้อย</p><button class="btn g" onclick="closeSheet()">รับทราบครับ/ค่ะ</button></div>`);
+  }); };
+}
 async function punch(kind, btn) {
   const msg = $('#msg'), b = btn.querySelector('b') || btn, old = b.textContent; if (msg) msg.textContent = '';
   btn.disabled = true; b.textContent = M.needGps ? 'กำลังเช็คตำแหน่ง...' : 'กำลังบันทึก...';

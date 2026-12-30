@@ -73,6 +73,8 @@ table.t{width:100%;border-collapse:collapse}
 .form{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
 .poster{max-width:420px;margin:0 auto;text-align:center}.poster svg{width:100%;height:auto}
 
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.chips button{min-height:56px;border:2px solid #c9c9d0;border-radius:16px;background:#fff;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}.chips button[aria-pressed=true]{border-color:#1B7F3A;background:#1B7F3A;color:#fff}
+
 /* รายชื่อครู */
 .people{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:14px}
 .person{display:flex;flex-direction:column;gap:12px;padding:16px 18px}
@@ -90,6 +92,7 @@ table.t{width:100%;border-collapse:collapse}
 .cl{max-height:42vh;overflow:auto}.cl>div{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--sep)}.cl>div:first-child{border-top:0}.cl b{font-size:20px;letter-spacing:.08em;font-variant-numeric:tabular-nums}
 @media(max-width:640px){.wide{flex:1 0 100%}.cl>div{flex-wrap:wrap;gap:6px 10px}.cl .grow{flex:1 0 100%;font-weight:600}.cl b{flex:1}}
 .sg>div{display:flex;align-items:center;gap:10px;min-height:58px;border-top:1px solid var(--sep)}.sg>div:first-child{border-top:0}.sg label{flex:1;border:0}.sg small{display:block;font-size:14px;color:var(--label2)}
+@media(max-width:640px){header.row{gap:8px;flex-wrap:nowrap}header.row h1{font-size:20px}header.row .btn{padding:6px 10px}header.row img{height:46px!important}}
 #slips{display:none}
 
 /* เล่มลงเวลา A4: พลิกทีละหน้า */
