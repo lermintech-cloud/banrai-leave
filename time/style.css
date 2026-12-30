@@ -70,6 +70,16 @@ table.t{width:100%;border-collapse:collapse}
 .form{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
 .poster{max-width:420px;margin:0 auto;text-align:center}.poster svg{width:100%;height:auto}
 
+/* รายชื่อครู */
+.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:14px}
+.person{display:flex;flex-direction:column;gap:12px;padding:16px 18px}
+.ph{display:flex;gap:12px;align-items:center}.ph h3{line-height:1.4;overflow-wrap:anywhere}.ph .sub{font-size:15px}
+.no{min-width:22px;text-align:center;font-weight:700;color:var(--label2)}
+.av{flex:none;width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:var(--g1);color:#fff;font-weight:700;font-size:20px}
+.tagsrow{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:14px;font-weight:600;border-radius:9px;padding:3px 10px}.chip.yes{background:#1B7F3A17;color:#146530}.chip.no{background:#D0211C12;color:#B21A16}.chip.mid{background:#FFB4002b;color:#7A4100}
+.acts{margin-top:auto;flex-wrap:nowrap;gap:8px}.sq{padding:0!important;width:44px}
+
 /* เล่มลงเวลา A4: พลิกทีละหน้า */
 #book{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 0 18px}
 #book img{flex:none;width:min(100%,720px);height:auto;aspect-ratio:210/297;background:#fff;box-shadow:0 4px 24px #0002;scroll-snap-align:center}

@@ -1,5 +1,5 @@
 let role = null, view = 'day', day = '', month = '', D = null, bookSpan = 'day';
-const NAV = [['day', 'วันนี้'], ['month', 'รายเดือน'], ['book', 'เล่มลงเวลา'], ['teachers', 'ครูและเครื่อง'], ['qr', 'QR ติดโรงเรียน'], ['settings', 'ตั้งค่า'], ['log', 'ประวัติการแก้ไข']];
+const NAV = [['day', 'วันนี้'], ['month', 'รายเดือน'], ['book', 'เล่มลงเวลา'], ['teachers', 'รายชื่อครู'], ['qr', 'QR ติดโรงเรียน'], ['settings', 'ตั้งค่า'], ['log', 'ประวัติการแก้ไข']];
 const app = $('#app');
 
 async function start() {
@@ -77,11 +77,12 @@ const VIEWS = {
   },
 
   async teachers() {
-    const r = await api('teachers'), on = r.teachers.filter(t => t.active), off = r.teachers.filter(t => !t.active); TS = r;
-    const row = t => { const ds = r.devices.filter(d => d.teacher_id === t.id); return `<tr><th scope="row">${esc(t.name)}<br><span class="sub">${esc(t.pos)}</span></th><td>${ds.map(d => `<div class="row"><span>${esc(d.label)}<br><span class="sub">ผูกเมื่อ ${shortDate(new Date(d.created + 7 * 3600e3).toISOString().slice(0, 10))}</span></span><button class="btn s r" onclick="unbind(this,${t.id},${d.id})">ยกเลิก</button></div>`).join('') || `<span class="sub">${t.code_exp > Date.now() ? 'ออกรหัสแล้ว รอผูก' : 'ยังไม่ได้ผูกเครื่อง'}</span>`}</td><td><div class="row"><button class="btn s" onclick="code(this,${t.id})">ออกรหัส</button><button class="btn s l" onclick="editT(${t.id})">${t.leave_id ? 'ปิดใช้' : 'แก้ไข'}</button><button class="btn s l" aria-label="เลื่อน ${esc(t.name)} ขึ้น" onclick="act(this,{id:${t.id},act:'up'})">ขึ้น</button><button class="btn s l" aria-label="เลื่อน ${esc(t.name)} ลง" onclick="act(this,{id:${t.id},act:'down'})">ลง</button></div></td></tr>`; };
-    $('#v').innerHTML = `<div class="row"><h2 class="grow">ครู ${on.length} คน</h2><button class="btn" onclick="addT('')">เพิ่มครู</button></div><p class="sub">ลำดับในหน้านี้คือลำดับในเล่ม ครู 1 คนผูกได้หลายเครื่อง แต่ 1 เครื่องใช้ได้คนเดียว รายชื่อมาจากระบบลาอัตโนมัติ ถ้าจะแก้ชื่อให้แก้ที่ระบบลา ส่วนปุ่มเพิ่มครูใช้กับคนที่ไม่มีในระบบลา</p>
-    <div class="card tw"><table class="t"><thead><tr><th scope="col">ชื่อ</th><th scope="col">เครื่อง</th><th scope="col">จัดการ</th></tr></thead><tbody>${on.map(row).join('') || '<tr><td colspan="3">ยังไม่มีรายชื่อครู</td></tr>'}</tbody></table></div>
-    ${off.length ? `<h2>ปิดใช้แล้ว</h2><div class="card">${off.map(t => `<div class="row"><span class="grow">${esc(t.name)}</span><button class="btn s l" onclick="act(this,{id:${t.id},act:'on'})">เปิดใช้</button></div>`).join('')}</div>` : ''}`;
+    TS = await api('teachers'); const on = TS.teachers.filter(t => t.active), off = TS.teachers.filter(t => !t.active), n = f => on.filter(f).length;
+    $('#v').innerHTML = `<div class="row"><h2 class="grow">รายชื่อครู ${on.length} คน</h2><button class="btn l" onclick="addMany()">เพิ่มหลายคน</button><button class="btn" onclick="addOne()">เพิ่มครู</button></div>
+    <p class="sub">${TS.linked ? 'ใช้ร่วมกันทั้งระบบลงเวลาและระบบลา เพิ่ม แก้ หรือปิดใช้ที่นี่ที่เดียว' : 'ยังเชื่อมรายชื่อกับระบบลาไม่ได้ รายชื่อนี้ใช้เฉพาะระบบลงเวลา'}</p>
+    <div class="row" style="flex-wrap:nowrap"><input id="tq" type="search" aria-label="ค้นหาครู" placeholder="ค้นหาชื่อหรือตำแหน่ง" oninput="filterT()"><select id="tf" aria-label="กรองรายชื่อ" onchange="filterT()" style="width:auto;max-width:46%"><option value="">ทั้งหมด (${on.length})</option><option value="nodev">ยังไม่ผูกเครื่อง (${n(t => !devs(t).length)})</option><option value="nosig">ยังไม่มีลายเซ็น (${n(t => !t.sig)})</option></select></div>
+    <div class="people">${on.map((t, i) => person(t, i, on.length)).join('') || '<div class="card">ยังไม่มีรายชื่อครู กด "เพิ่มครู" เพื่อเริ่ม</div>'}</div><p class="sub" id="tn" hidden>ไม่พบครูที่ค้นหา</p>
+    ${off.length ? `<h2>ปิดใช้แล้ว ${off.length} คน</h2><div class="card">${off.map(t => `<div class="li" style="flex-wrap:wrap"><span class="grow" style="width:auto">${esc(t.name)}<br><span class="sub" style="font-weight:400">${esc(t.pos)}</span></span><button class="btn s l" onclick="act(this,{id:${t.id},act:'on'})">เปิดใช้</button>${t.used ? '' : `<button class="btn s r" onclick="if(confirm('ลบรายชื่อนี้ถาวร กู้คืนไม่ได้'))act(this,{id:${t.id},act:'del'})">ลบ</button>`}</div>`).join('')}</div>` : ''}`;
   },
 
   async qr() {
@@ -115,21 +116,45 @@ let TS = null, bookTick = 0, bookUrls = [];
 const decide = (b, id, ok) => busy(b, async () => { await api('decide', { id, ok }); toast(ok ? 'รับรองแล้ว' : 'บันทึกว่าไม่รับรอง'); show('day'); });
 const act = (b, body) => busy(b, async () => { await api('teacher', body); show('teachers'); });
 const copy = async (t, m) => { try { await navigator.clipboard.writeText(t); toast(m); } catch { prompt('คัดลอกข้อความนี้', t); } };
-function unbind(b, id, dev) { if (confirm('ยกเลิกเครื่องนี้ ครูจะต้องขอรหัสใหม่เพื่อผูกอีกครั้ง')) act(b, { id, act: 'unbind', dev }); }
+function unbind(b, id, dev) { if (confirm('ยกเลิกเครื่องนี้ ครูจะต้องขอรหัสใหม่เพื่อผูกอีกครั้ง')) act(b, { id, act: 'unbind', dev }).then(() => { if ($('#dlg').open) closeSheet(); }); }
 const code = (b, id) => busy(b, async () => {
   const r = await api('teacher', { id, act: 'code' }), msg = `${r.name}\nรหัสผูกเครื่องลงเวลา: ${r.code}\nเปิดลิงก์นี้แล้วใส่รหัส (ใช้ได้ครั้งเดียว ภายใน 7 วัน)\n${location.origin}/time/?openExternalBrowser=1`;
   sheet(`<div class="stack"><h2>รหัสของ ${esc(r.name)}</h2><p class="code">${r.code}</p><p>ใช้ได้ครั้งเดียว ภายใน 7 วัน ส่งให้เจ้าตัวเท่านั้น รหัสจะไม่แสดงอีกหลังปิดหน้านี้</p><button class="btn" id="cp">คัดลอกข้อความส่งครู</button><button class="btn l" onclick="closeSheet();show('teachers')">ปิด</button></div>`);
   $('#cp').onclick = () => copy(msg, 'คัดลอกแล้ว');
 });
-function addT(text) {
-  sheet(`<form class="stack" id="af"><h2>เพิ่มครู</h2><div><label for="al">บรรทัดละ 1 คน ใส่ตำแหน่งหลังเครื่องหมาย |</label><textarea id="al" rows="9" placeholder="นายตัวอย่าง ใจดี | ครูชำนาญการ" required>${esc(text)}</textarea></div><p class="err" role="alert"></p><button class="btn">เพิ่ม</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
-  $('#af').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('teachers', { list: $('#al').value.split('\n').map(x => x.split('|')).map(x => ({ name: x[0], pos: x[1] || '' })) }); closeSheet(); toast(`เพิ่ม ${r.added} คน`); show('teachers'); }); };
+const devs = t => TS.devices.filter(d => d.teacher_id === t.id);
+const initial = n => (n.replace(/^(นางสาว|นาย|นาง|น\.ส\.|ว่าที่ร้อยตรี|ว่าที่ ร\.ต\.|ดร\.|ครู)\s*/, '').match(/[ก-ฮA-Za-z]/) || ['?'])[0];
+function person(t, i, len) {
+  const d = devs(t), wait = t.code_exp > Date.now();
+  return `<article class="card person" data-q="${esc((t.name + ' ' + t.pos).toLowerCase())}" data-dev="${d.length}" data-sig="${t.sig ? 1 : 0}"><div class="ph"><span class="no">${i + 1}</span><span class="av" aria-hidden="true">${esc(initial(t.name))}</span><div class="grow"><h3>${esc(t.name)}</h3><p class="sub">${esc([t.pos, t.phone].filter(Boolean).join(' • ')) || 'ยังไม่ได้ใส่ตำแหน่ง'}</p></div></div>
+  <div class="tagsrow"><span class="chip ${d.length ? 'yes' : wait ? 'mid' : 'no'}">${d.length ? `ผูกแล้ว ${d.length} เครื่อง` : wait ? 'ออกรหัสแล้ว รอผูก' : 'ยังไม่ผูกเครื่อง'}</span><span class="chip ${t.sig ? 'yes' : 'no'}">${t.sig ? 'มีลายเซ็น' : 'ยังไม่มีลายเซ็น'}</span>${TS.linked && !t.inLeave ? '<span class="chip mid">ไม่มีในระบบลา</span>' : ''}</div>
+  <div class="row acts"><button class="btn s" onclick="code(this,${t.id})">ออกรหัส</button><button class="btn s l" onclick="editT(${t.id})">แก้ไข</button><span class="grow"></span><button class="btn s l sq" aria-label="เลื่อน ${esc(t.name)} ขึ้น" ${i ? '' : 'disabled'} onclick="moveT(this,${t.id},'up')">▲</button><button class="btn s l sq" aria-label="เลื่อน ${esc(t.name)} ลง" ${i < len - 1 ? '' : 'disabled'} onclick="moveT(this,${t.id},'down')">▼</button></div></article>`;
+}
+function filterT() {
+  const q = $('#tq').value.trim().toLowerCase(), f = $('#tf').value; let n = 0;
+  $$('.person').forEach(e => { const ok = e.dataset.q.includes(q) && (f !== 'nodev' || e.dataset.dev === '0') && (f !== 'nosig' || e.dataset.sig === '0'); e.hidden = !ok; if (ok) n++; });
+  $('#tn').hidden = n > 0 || !$$('.person').length;
+}
+const moveT = (b, id, a) => busy(b, async () => { const q = $('#tq').value, f = $('#tf').value, y = scrollY; await api('teacher', { id, act: a }); await VIEWS.teachers(); $('#tq').value = q; $('#tf').value = f; filterT(); scrollTo(0, y); });
+const POS = ['ครูผู้ช่วย', 'ครู', 'ครูชำนาญการ', 'ครูชำนาญการพิเศษ', 'ครูอัตราจ้าง', 'พนักงานราชการ', 'ธุรการโรงเรียน', 'นักการภารโรง'];
+const fields = t => `<div><label for="en">ชื่อ-สกุล (ใส่คำนำหน้าด้วย)</label><input id="en" value="${esc(t.name)}" maxlength="120" required></div><div><label for="ep">ตำแหน่ง</label><input id="ep" list="pos" value="${esc(t.pos)}" maxlength="80"><datalist id="pos">${POS.map(p => `<option value="${p}">`).join('')}</datalist></div>`;
+const phoneF = t => `<div><label for="et">โทรศัพท์ (ใช้ในใบลา เว้นว่างได้)</label><input id="et" type="tel" value="${esc(t.phone)}" maxlength="20"></div>`;
+const added = r => toast(`เพิ่ม ${r.added} คน${r.skip.length ? ` ข้าม ${r.skip.length} ชื่อที่มีอยู่แล้ว` : ''}`);
+function addOne() {
+  sheet(`<form class="stack" id="af"><h2>เพิ่มครู</h2>${fields({})}${phoneF({})}<p class="err" role="alert"></p><button class="btn">เพิ่ม</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
+  $('#af').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('teachers', { list: [{ name: $('#en').value, pos: $('#ep').value, phone: $('#et').value }] }); if (!r.added) throw new Error('มีครูชื่อนี้อยู่แล้ว (ดูในกลุ่มปิดใช้ด้วย)'); closeSheet(); added(r); show('teachers'); }); };
+}
+function addMany() {
+  sheet(`<form class="stack" id="af"><h2>เพิ่มหลายคน</h2><div><label for="al">บรรทัดละ 1 คน: ชื่อ | ตำแหน่ง | เบอร์โทร</label><textarea id="al" rows="9" placeholder="นายตัวอย่าง ใจดี | ครูชำนาญการ | 0800000000" required></textarea></div><p class="sub">คัดลอกจาก Excel 3 คอลัมน์มาวางได้เลย ชื่อที่มีอยู่แล้วจะถูกข้าม</p><p class="err" role="alert"></p><button class="btn">เพิ่มทั้งหมด</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
+  $('#af').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('teachers', { list: $('#al').value.split('\n').map(x => x.split(/\||\t/)).map(x => ({ name: x[0], pos: x[1] || '', phone: x[2] || '' })) }); closeSheet(); added(r); show('teachers'); }); };
 }
 function editT(id) {
-  const t = TS.teachers.find(x => x.id === id);
-  sheet(`<form class="stack" id="ef"><h2>${esc(t.name)}</h2>${t.leave_id ? '<p>ชื่อและตำแหน่งแก้ที่ระบบลา</p>' : ''}<div ${t.leave_id ? 'hidden' : ''}><label for="en">ชื่อ-สกุล</label><input id="en" value="${esc(t.name)}" required></div><div ${t.leave_id ? 'hidden' : ''}><label for="ep">ตำแหน่ง</label><input id="ep" value="${esc(t.pos)}"></div><p class="err" role="alert"></p><button class="btn" ${t.leave_id ? 'hidden' : ''}>บันทึก</button><button type="button" class="btn r" id="eo">ปิดใช้ (ย้ายหรือลาออก)</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
-  $('#ef').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('teacher', { id, act: 'save', name: $('#en').value, pos: $('#ep').value }); closeSheet(); show('teachers'); }); };
-  $('#eo').onclick = e => { if (confirm('ปิดใช้ครูคนนี้ เวลาที่ลงไว้แล้วยังอยู่ในเล่ม')) busy(e.target, async () => { await api('teacher', { id, act: 'off' }); closeSheet(); show('teachers'); }); };
+  const t = TS.teachers.find(x => x.id === id), d = devs(t);
+  sheet(`<form class="stack" id="ef"><h2>แก้ไขครู</h2>${fields(t)}${t.inLeave ? phoneF(t) : ''}<p class="sub">ถ้าเปลี่ยนชื่อ ใบลาเก่าในระบบลายังใช้ชื่อเดิม</p>
+  ${d.length ? `<div><label>เครื่องที่ผูกไว้</label>${d.map(x => `<div class="row"><span class="grow">${esc(x.label)} <span class="sub">ผูกเมื่อ ${shortDate(new Date(x.created + 7 * 3600e3).toISOString().slice(0, 10))}</span></span><button type="button" class="btn s r" onclick="unbind(this,${id},${x.id})">ยกเลิกเครื่อง</button></div>`).join('')}</div>` : ''}
+  <p class="err" role="alert"></p><button class="btn">บันทึก</button><button type="button" class="btn r" id="eo">ปิดใช้ (ย้ายหรือลาออก)</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
+  $('#ef').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('teacher', { id, act: 'save', name: $('#en').value, pos: $('#ep').value, phone: $('#et') ? $('#et').value : '' }); closeSheet(); toast('บันทึกแล้ว'); show('teachers'); }); };
+  $('#eo').onclick = e => { if (confirm(`ปิดใช้ ${t.name}\nชื่อจะหายจากระบบลงเวลาและระบบลา แต่เวลาในเล่มและใบลาเดิมยังอยู่ เปิดใช้ใหม่ได้ภายหลัง`)) busy(e.target, async () => { await api('teacher', { id, act: 'off' }); closeSheet(); toast('ปิดใช้แล้ว'); show('teachers'); }); };
 }
 function editTime(id) {
   const t = D.teachers.find(x => x.id === id), a = D.att.find(x => x.teacher_id === id && x.day === day) || {};

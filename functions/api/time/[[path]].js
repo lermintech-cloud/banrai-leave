@@ -110,7 +110,7 @@ async function guard(c, kind) {
 const miss = (c, kind) => run(c.db, 'INSERT INTO time_tries(k,n,ts) VALUES(?1,1,?2) ON CONFLICT(k) DO UPDATE SET n=CASE WHEN ?2-ts<900000 THEN n+1 ELSE 1 END, ts=?2', kind + c.ip, Date.now());
 const lateMin = (S, day, t) => weekday(day) && t > S.lateAfter ? mins(t) - mins(S.lateAfter) : 0;
 
-/* ---------- อ่านข้อมูลจากระบบลา (ฐานข้อมูลเดียวกัน อ่านอย่างเดียว ห้ามเขียนตาราง leaves / settings) ---------- */
+/* ---------- อ่านข้อมูลจากระบบลา (ฐานข้อมูลเดียวกัน) ใบลาอ่านอย่างเดียว • ตาราง settings แก้ได้เฉพาะรายชื่อครู ทีละคน ผ่าน leaveAdd/leaveEdit/leaveCut เท่านั้น ---------- */
 async function leaves(c, a, b) {
   try {
     const list = await all(c.db, `SELECT json_extract(data,'$.name') n, json_extract(data,'$.type') type, json_extract(data,'$.start') a, json_extract(data,'$.end') b, json_extract(data,'$.status') s, json_extract(data,'$.decided') d
@@ -122,15 +122,24 @@ const HAS_LIST = `FROM settings s, json_each(s.v,'$.teachers') j WHERE s.k='main
 // เพิ่ม/แก้ชื่อครูตามระบบลา • ไม่ปิดใช้ครูเองเมื่อชื่อหายไปจากระบบลา กันข้อมูลหาย
 async function syncTeachers(c) {
   let src; try { src = await all(c.db, `SELECT json_extract(j.value,'$.id') id, json_extract(j.value,'$.n') n, json_extract(j.value,'$.p') p ${HAS_LIST}`); } catch (e) { console.error(e); return; }
-  const mine = await all(c.db, 'SELECT id,name,pos,ord,leave_id FROM time_teachers'), q = []; let m = Math.max(0, ...mine.map(t => t.ord));
+  const mine = await all(c.db, 'SELECT id,name,pos,ord,leave_id FROM time_teachers'), q = [], aka = []; let m = Math.max(0, ...mine.map(t => t.ord));
   for (const t of src) {
     const name = norm(t.n), pos = text(t.p, 80), lid = String(t.id || ''); if (!name) continue;
     const old = (lid && mine.find(x => x.leave_id === lid)) || mine.find(x => !x.leave_id && norm(x.name) === name) || (!lid && mine.find(x => norm(x.name) === name));
     if (!old) { mine.push({ name, leave_id: lid }); q.push(c.db.prepare('INSERT INTO time_teachers(name,pos,ord,leave_id) VALUES(?,?,?,?)').bind(name, pos, ++m, lid)); }
-    else if (old.id && (old.name !== name || old.pos !== pos || (lid && old.leave_id !== lid))) q.push(c.db.prepare('UPDATE time_teachers SET name=?,pos=?,leave_id=? WHERE id=?').bind(name, pos, lid || old.leave_id, old.id));
+    else if (old.id && (old.name !== name || old.pos !== pos || (lid && old.leave_id !== lid))) { if (norm(old.name) !== name) aka.push([norm(old.name), old.id]); q.push(c.db.prepare('UPDATE time_teachers SET name=?,pos=?,leave_id=? WHERE id=?').bind(name, pos, lid || old.leave_id, old.id)); }
   }
   if (q.length) await c.db.batch(q);
+  if (aka.length) await kvSet(c.db, 'aka', { ...(await kv(c.db, 'aka') || {}), ...Object.fromEntries(aka) });
 }
+// แก้รายชื่อครูในระบบลาทีละคนด้วยคำสั่งเดียว ไม่เขียนทับการตั้งค่าอื่นของระบบลา
+const AT = `(SELECT key FROM json_each(settings.v,'$.teachers') WHERE json_extract(value,'$.id')=?1)`, LIST_OK = `k='main' AND json_valid(v) AND json_type(v,'$.teachers')='array'`;
+const leaveAdd = async (c, o) => (await run(c.db, `UPDATE settings SET v=json_insert(v,'$.teachers[#]',json(?1)) WHERE ${LIST_OK} AND NOT EXISTS (SELECT 1 FROM json_each(settings.v,'$.teachers') WHERE json_extract(value,'$.id')=?2)`, JSON.stringify(o), o.id)).meta.changes > 0;
+const leaveEdit = (c, id, n, p, t) => run(c.db, `UPDATE settings SET v=json_set(v,'$.teachers['||${AT}||'].n',?2,'$.teachers['||${AT}||'].p',?3,'$.teachers['||${AT}||'].t',?4) WHERE ${LIST_OK} AND ${AT} IS NOT NULL`, id, n, p, t);
+const leaveCut = (c, id) => run(c.db, `UPDATE settings SET v=json_remove(v,'$.teachers['||${AT}||']') WHERE ${LIST_OK} AND ${AT} IS NOT NULL`, id);
+async function leaveList(c) { try { return await all(c.db, `SELECT json_extract(j.value,'$.id') id, json_extract(j.value,'$.n') n, json_extract(j.value,'$.t') t ${HAS_LIST}`); } catch (e) { console.error(e); return null; } }
+// ชื่อเดิมของครูที่เคยเปลี่ยนชื่อ เพื่อให้ใบลาเก่ายังขึ้นในเล่ม
+const nameIds = async (c, ts) => new Map([...Object.entries(await kv(c.db, 'aka') || {}), ...ts.map(t => [norm(t.name), t.id])]);
 // ลายเซ็น: ที่เซ็นในระบบลงเวลา → ที่ตั้งไว้ในระบบลา → ใบลาล่าสุด
 const okSig = s => typeof s === 'string' && s.length < 1500000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
 async function fillSigs(c, list) {
@@ -216,7 +225,7 @@ const ROUTES = {
     if (S.teacherBook === 'off') throw new Err('แอดมินปิดการดูเล่มไว้', 403);
     if (!isDay(d) || d > now().day) throw new Err('วันที่ไม่ถูกต้อง');
     const [ts, at, lv] = await Promise.all([all(c.db, 'SELECT id,name,active FROM time_teachers ORDER BY ord,id'), all(c.db, 'SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,trip,note FROM time_att WHERE day=?', d), leaves(c, d, d)]);
-    const mine = id => id === me.id, ids = new Map(ts.map(t => [norm(t.name), t.id])), teachers = ts.filter(t => !own || mine(t.id));
+    const mine = id => id === me.id, ids = await nameIds(c, ts), teachers = ts.filter(t => !own || mine(t.id));
     if (S.sigMode === 'auto') { await fillSigs(c, [me]); const t = teachers.find(t => mine(t.id)); if (t) t.sig = me.sig; }
     return {
       view: true, own, leaveOk: lv.ok, teachers, s: { school: S.school, director: S.director, checker: S.checker, sigMode: S.sigMode },
@@ -275,7 +284,7 @@ const ROUTES = {
       all(c.db, 'SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,trip,note FROM time_att WHERE day BETWEEN ? AND ?', a, b),
       leaves(c, a, b), kv(c.db, 'pin_director')]);
     if (wantSig) await fillSigs(c, teachers.filter(t => att.some(x => x.teacher_id === t.id && (x.in_t || x.out_t))));
-    const ids = new Map(teachers.map(t => [norm(t.name), t.id]));
+    const ids = await nameIds(c, teachers);
     const reqs = await all(c.db, "SELECT r.id,r.type,r.day,r.day2,r.in_t,r.out_t,r.reason,t.name FROM time_requests r JOIN time_teachers t ON t.id=r.teacher_id WHERE r.status='wait' ORDER BY r.id");
     return { role: c.role, now: now(), s: c.S, teachers, att, reqs, hasDirector: !!hasDir, leaveOk: lv.ok, leaves: lv.list.filter(l => ids.has(l.n)).map(l => ({ id: ids.get(l.n), type: l.type, a: l.a, b: l.b, s: l.s })) };
   }),
@@ -305,26 +314,52 @@ const ROUTES = {
   }),
 
   /* ===== ครูและเครื่อง ===== */
-  'GET teachers': admin(async c => (await syncTeachers(c), {
-    teachers: await all(c.db, 'SELECT id,name,pos,active,code_exp,leave_id FROM time_teachers ORDER BY active DESC,ord,id'),
-    devices: await all(c.db, 'SELECT id,teacher_id,label,created,last FROM time_devices ORDER BY id')
-  })),
+  'GET teachers': admin(async c => {
+    await syncTeachers(c);
+    const [ts, devices, lv, used] = await Promise.all([all(c.db, 'SELECT id,name,pos,active,code_exp,leave_id,sig FROM time_teachers ORDER BY active DESC,ord,id'), all(c.db, 'SELECT id,teacher_id,label,created,last FROM time_devices ORDER BY id'), leaveList(c), all(c.db, 'SELECT teacher_id id FROM time_att UNION SELECT teacher_id FROM time_requests')]);
+    await fillSigs(c, ts.filter(t => t.active));
+    const ph = new Map((lv || []).map(x => [String(x.id), x.t])), u = new Set(used.map(x => x.id));
+    return { linked: !!lv && !!lv.length, devices, teachers: ts.map(({ sig, ...t }) => ({ ...t, sig: !!sig, phone: t.leave_id ? ph.get(t.leave_id) || '' : '', inLeave: !!t.leave_id && ph.has(t.leave_id), used: u.has(t.id) })) };
+  }),
   'POST teachers': admin(async c => {
-    const list = (Array.isArray(c.body.list) ? c.body.list : []).slice(0, 100).map(t => ({ name: norm(t.name), pos: text(t.pos, 80) })).filter(t => t.name);
+    await syncTeachers(c);
+    const list = (Array.isArray(c.body.list) ? c.body.list : []).slice(0, 100).map(t => ({ name: norm(t.name), pos: text(t.pos, 80), phone: text(t.phone, 20) })).filter(t => t.name);
     if (!list.length) throw new Err('กรุณากรอกชื่อครู');
-    const have = new Set((await all(c.db, 'SELECT name FROM time_teachers WHERE active=1')).map(t => norm(t.name)));
-    const add = list.filter(t => !have.has(t.name) && have.add(t.name));
-    const m = (await one(c.db, 'SELECT COALESCE(MAX(ord),0) m FROM time_teachers')).m;
-    if (add.length) await c.db.batch(add.map((t, i) => c.db.prepare('INSERT INTO time_teachers(name,pos,ord) VALUES(?,?,?)').bind(t.name, t.pos, m + i + 1)));
-    return { added: add.length };
+    const have = new Set((await all(c.db, 'SELECT name FROM time_teachers')).map(t => norm(t.name)));
+    let m = (await one(c.db, 'SELECT COALESCE(MAX(ord),0) m FROM time_teachers')).m; const skip = [], done = [];
+    for (const t of list) {
+      if (have.has(t.name)) { skip.push(t.name); continue; } have.add(t.name);
+      const id = 't' + rand(6), ok = await leaveAdd(c, { id, n: t.name, p: t.pos, t: t.phone }).catch(() => false);
+      await run(c.db, 'INSERT INTO time_teachers(name,pos,ord,leave_id) VALUES(?,?,?,?)', t.name, t.pos, ++m, ok ? id : ''); done.push(t.name);
+    }
+    if (done.length) await audit(c, 'เพิ่มครู', done.join(', '));
+    return { added: done.length, skip };
   }),
   'POST teacher': admin(async c => {
     const b = c.body, t = await one(c.db, 'SELECT * FROM time_teachers WHERE id=?', +b.id || 0); if (!t) throw new Err('ไม่พบครู');
-    if (b.act === 'save') { const n = norm(b.name); if (!n) throw new Err('กรุณากรอกชื่อ'); await run(c.db, 'UPDATE time_teachers SET name=?,pos=? WHERE id=?', n, text(b.pos, 80), t.id); }
-    else if (b.act === 'off' || b.act === 'on') {
-      await run(c.db, 'UPDATE time_teachers SET active=?,code_hash=NULL,code_exp=NULL WHERE id=?', b.act === 'on' ? 1 : 0, t.id);
-      if (b.act === 'off') await run(c.db, 'DELETE FROM time_devices WHERE teacher_id=?', t.id);
-      await audit(c, b.act === 'on' ? 'เปิดใช้ครู' : 'ปิดใช้ครู', t.name);
+    if (b.act === 'save') {
+      const n = norm(b.name), p = text(b.pos, 80), ph = text(b.phone, 20); if (!n) throw new Err('กรุณากรอกชื่อ');
+      if (await one(c.db, 'SELECT id FROM time_teachers WHERE name=? AND id<>?', n, t.id)) throw new Err('มีครูชื่อนี้อยู่แล้ว');
+      if (t.leave_id) await leaveEdit(c, t.leave_id, n, p, ph);
+      await run(c.db, 'UPDATE time_teachers SET name=?,pos=? WHERE id=?', n, p, t.id);
+      if (n !== norm(t.name)) { await kvSet(c.db, 'aka', { ...(await kv(c.db, 'aka') || {}), [norm(t.name)]: t.id }); await audit(c, 'เปลี่ยนชื่อครู', `${t.name} → ${n}`); }
+    } else if (b.act === 'off') {
+      // เก็บข้อมูลจากระบบลาไว้ก่อนเอาออก เปิดใช้ใหม่แล้วได้ลายเซ็นและเบอร์คืน
+      const g = t.leave_id && await one(c.db, `SELECT j.value v ${HAS_LIST} AND json_extract(j.value,'$.id')=?`, t.leave_id);
+      if (!t.sig) { const x = { ...t }; await fillSigs(c, [x]); if (x.sig) await run(c.db, 'UPDATE time_teachers SET sig=? WHERE id=?', x.sig, t.id); }   // เล่มเก่าจะได้ยังมีลายเซ็น
+      if (g) { await run(c.db, 'INSERT OR REPLACE INTO time_settings(k,v) VALUES(?,?)', 'gone_' + t.id, g.v); await leaveCut(c, t.leave_id); }
+      await c.db.batch([c.db.prepare('UPDATE time_teachers SET active=0,code_hash=NULL,code_exp=NULL WHERE id=?').bind(t.id), c.db.prepare('DELETE FROM time_devices WHERE teacher_id=?').bind(t.id)]);
+      await audit(c, 'ปิดใช้ครู', t.name);
+    } else if (b.act === 'on') {
+      const g = await kv(c.db, 'gone_' + t.id);
+      if (g && g.id) await leaveAdd(c, g);
+      await run(c.db, 'UPDATE time_teachers SET active=1 WHERE id=?', t.id); await run(c.db, 'DELETE FROM time_settings WHERE k=?', 'gone_' + t.id);
+      await audit(c, 'เปิดใช้ครู', t.name);
+    } else if (b.act === 'del') {
+      if (t.active) throw new Err('ต้องปิดใช้ก่อน');
+      if (await one(c.db, 'SELECT 1 x FROM time_att WHERE teacher_id=?1 UNION SELECT 1 FROM time_requests WHERE teacher_id=?1', t.id)) throw new Err('ครูคนนี้มีเวลาอยู่ในเล่มแล้ว ลบไม่ได้');
+      await c.db.batch([c.db.prepare('DELETE FROM time_teachers WHERE id=?').bind(t.id), c.db.prepare('DELETE FROM time_settings WHERE k=?').bind('gone_' + t.id)]);
+      await audit(c, 'ลบครู', t.name);
     } else if (b.act === 'up' || b.act === 'down') {
       const ids = (await all(c.db, 'SELECT id FROM time_teachers WHERE active=1 ORDER BY ord,id')).map(x => x.id), i = ids.indexOf(t.id), j = b.act === 'up' ? i - 1 : i + 1;
       if (i >= 0 && ids[j]) { [ids[i], ids[j]] = [ids[j], ids[i]]; await c.db.batch(ids.map((id, k) => c.db.prepare('UPDATE time_teachers SET ord=? WHERE id=?').bind(k + 1, id))); }
