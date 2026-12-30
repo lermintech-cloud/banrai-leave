@@ -431,7 +431,7 @@ const ROUTES = {
     for (const k of ['school', 'area', 'director', 'checker']) if (k in b) s[k] = text(b[k], 120);
     for (const k of ['lateAfter', 'outFrom']) if (k in b) { if (!isTime(b[k])) throw new Err('เวลาไม่ถูกต้อง'); s[k] = b[k]; }
     if (s.lateAfter >= s.outFrom) throw new Err('เวลาลงกลับต้องหลังเวลาสาย');
-    for (const [k, lo, hi] of [['near', 30, 5000], ['max', 50, 50000]]) if (k in b) { const n = Math.round(+b[k]); if (!(n >= lo && n <= hi)) throw new Err('ระยะไม่ถูกต้อง'); s[k] = n; }
+    for (const [k, lo, hi] of [['near', 30, 5000], ['max', 50, 100000]]) if (k in b) { const n = Math.round(+b[k]); if (!(n >= lo && n <= hi)) throw new Err('ระยะไม่ถูกต้อง'); s[k] = n; }
     if (s.max < s.near) throw new Err('ระยะไกลสุดต้องไม่น้อยกว่าระยะในโรงเรียน');
     if ('lat' in b) { const la = b.lat, ln = b.lng; if (!Number.isFinite(la) || !Number.isFinite(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180) throw new Err('ตำแหน่งไม่ถูกต้อง'); s.lat = la; s.lng = ln; }
     if ('gpsMode' in b && b.gpsMode !== s.gpsMode) { s.gpsMode = b.gpsMode === 'first' ? 'first' : 'always'; await audit(c, 'เปลี่ยนการเช็คตำแหน่ง', s.gpsMode === 'first' ? 'เช็คแค่ครั้งแรก' : 'เช็คทุกครั้ง'); }
