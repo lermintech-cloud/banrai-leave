@@ -49,7 +49,7 @@ function render() {
   $('#app').innerHTML = `<main class="stack">${head(M.name)}${tab === 'home' ? home : tab === 'book' ? bookHtml(c.slice(0, 10)) : hist}</main><nav class="tabs" aria-label="เมนูหลัก">${[['home', 'ลงเวลา'], ['hist', 'เวลาของฉัน'], ...(s.teacherBook === 'off' ? [] : [['book', 'เล่ม']])].map(x => `<button aria-pressed="${tab === x[0]}" onclick="tab='${x[0]}';render()">${x[1]}</button>`).join('')}</nav>`;
   if (tab === 'book') openBook();
 }
-const tags = h => h.trip ? '<span class="pill trip">ไปราชการ</span>' : h.late ? '<span class="pill late">สาย</span>' : h.in_zone === 'out' || h.out_zone === 'out' ? '<span class="pill trip">นอกโรงเรียน</span>' : '<span class="pill ok">ปกติ</span>';
+const tags = h => !h.trip && !h.late && (h.cl || h.co) ? '<span class="pill ok">ผอ. รับรอง</span>' : h.trip ? '<span class="pill trip">ไปราชการ</span>' : h.late ? '<span class="pill late">สาย</span>' : h.in_zone === 'out' || h.out_zone === 'out' ? '<span class="pill trip">นอกโรงเรียน</span>' : '<span class="pill ok">ปกติ</span>';
 
 /* กดหลังเวลาสาย: ถามก่อนว่าเพิ่งมาถึง หรือมาแล้วแต่ลืมกด • เวลาที่กดจริงบันทึกไว้เสมอ เวลาที่มาถึงใช้เมื่อ ผอ. รับรอง */
 const TEASE = ['มาถึงก่อนใคร แต่มือถือยังไม่ตื่นใช่ไหมครับ 😄', 'ตัวมาแล้ว ใจมาแล้ว เหลือแค่นิ้วยังไม่ได้กดครับ', 'พรุ่งนี้กดก่อนชงกาแฟนะครับ กาแฟไม่หนีไปไหน ☕', 'ลืมกดไม่เป็นไรครับ อย่าลืมกลับบ้านก็พอ', 'ขยันจนลืมลงเวลา แบบนี้โกรธไม่ลงครับ 😊', 'ปุ่มเขียวฝากบอกว่าคิดถึงครับ พรุ่งนี้มากดเช้า ๆ นะ', 'มาเช้าทุกวัน แต่ปุ่มไม่เคยรู้เลยครับ 😆'];

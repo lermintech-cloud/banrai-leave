@@ -93,6 +93,7 @@ table.t{width:100%;border-collapse:collapse}
 @media(max-width:640px){.wide{flex:1 0 100%}.cl>div{flex-wrap:wrap;gap:6px 10px}.cl .grow{flex:1 0 100%;font-weight:600}.cl b{flex:1}}
 .sg>div{display:flex;align-items:center;gap:10px;min-height:58px;border-top:1px solid var(--sep)}.sg>div:first-child{border-top:0}.sg label{flex:1;border:0}.sg small{display:block;font-size:14px;color:var(--label2)}
 @media(max-width:640px){header.row{gap:8px;flex-wrap:nowrap}header.row h1{font-size:20px}header.row .btn{padding:6px 10px}header.row img{height:46px!important}}
+.dh{margin:0 -12px;padding:8px 12px;background:#EAF1FB;font-weight:700;font-size:15px;position:sticky;top:-4px}.dh+label{border-top:0}summary{cursor:pointer;font-weight:600;color:#0059BD;min-height:44px;display:flex;align-items:center}
 #slips{display:none}
 
 /* เล่มลงเวลา A4: พลิกทีละหน้า */
