@@ -1,0 +1,167 @@
+let role = null, view = 'day', day = '', month = '', D = null, bookSpan = 'day';
+const NAV = [['day', 'วันนี้'], ['month', 'รายเดือน'], ['book', 'เล่มลงเวลา'], ['teachers', 'ครูและเครื่อง'], ['qr', 'QR ติดโรงเรียน'], ['settings', 'ตั้งค่า'], ['log', 'ประวัติการแก้ไข']];
+const app = $('#app');
+
+async function start() {
+  try { const s = await api('session'); role = s.role; if (role) show(view); else loginPage(s.fresh); }
+  catch (e) { app.innerHTML = `<p class="err">${esc(e.message)}</p><button class="btn" onclick="start()">ลองใหม่</button>`; }
+}
+/* ---------- เข้าสู่ระบบ ---------- */
+function loginPage(fresh) {
+  app.innerHTML = `<form class="card stack" id="lf" style="max-width:420px;width:100%;margin:6vh auto 0"><div class="head"><img src="logo.png" alt="ตราโรงเรียน"><h1 class="title">ระบบลงเวลาครู</h1></div>
+  ${fresh ? '<p>ใช้ครั้งแรก ยืนยันด้วยรหัสผู้ดูแลของระบบลา แล้วตั้งรหัสใหม่สำหรับระบบลงเวลาอย่างน้อย 6 ตัว</p><div><label for="lv">รหัสผู้ดูแลระบบลา</label><input id="lv" type="password" autocomplete="off" required></div>' : `<div><label for="lr">เข้าใช้ในฐานะ</label><select id="lr"><option value="admin">แอดมิน / ธุรการ</option><option value="director">ผู้อำนวยการ</option></select></div>`}
+  <div><label for="lp">${fresh ? 'ตั้งรหัสแอดมิน' : 'รหัส'}</label><input id="lp" type="password" autocomplete="${fresh ? 'new-password' : 'current-password'}" required></div>
+  <p class="err" role="alert"></p><button class="btn">${fresh ? 'ตั้งรหัสและเริ่มใช้' : 'เข้าสู่ระบบ'}</button></form>`;
+  $('#lf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await api(fresh ? 'setup' : 'login', { pin: $('#lp').value, leavePin: fresh ? $('#lv').value : undefined, role: fresh ? 'admin' : $('#lr').value }); role = r.role; view = fresh ? 'settings' : 'day'; show(view); }); };
+}
+async function logout() { await api('logout', {}).catch(() => { }); role = null; start(); }
+
+async function show(v) {
+  view = v;
+  const nav = NAV.filter(n => role === 'admin' || !['teachers', 'qr', 'settings'].includes(n[0]));
+  app.innerHTML = `<header class="row noprint"><img src="logo.png" alt="ตราโรงเรียน" style="height:56px"><div class="grow"><h1 class="title">ระบบลงเวลาครู</h1><p class="sub">${role === 'director' ? 'ผู้อำนวยการ' : 'แอดมิน / ธุรการ'}</p></div><button class="btn s l" onclick="logout()">ออก</button></header>
+  <nav class="menu noprint" aria-label="เมนู">${nav.map(n => `<button aria-pressed="${v === n[0]}" onclick="show('${n[0]}')">${n[1]}</button>`).join('')}</nav><div id="v" class="stack"><p class="sub">กำลังโหลด...</p></div>`;
+  try { await VIEWS[v](); }
+  catch (e) { if (e.status === 401) { role = null; return start(); } if (view === v) $('#v').innerHTML = `<p class="err">${esc(e.message)}</p><button class="btn" onclick="show('${v}')">ลองใหม่</button>`; }
+}
+
+/* ---------- รวมข้อมูล 1 วัน ---------- */
+// สถานะเรียงตามความสำคัญ: ลงเวลา > ไปราชการ > ลา > ยังไม่ลงเวลา
+function rowsOf(d) {
+  const att = new Map(D.att.filter(a => a.day === d).map(a => [a.teacher_id, a]));
+  return D.teachers.filter(t => t.active || att.has(t.id)).map(t => {
+    const a = att.get(t.id) || {}, l = D.leaves.find(x => x.id === t.id && x.a <= d && x.b >= d);
+    const came = !!(a.in_t || a.out_t), kind = came ? 'come' : a.trip ? 'trip' : l && l.s === 'ok' ? 'leave' : 'none';
+    return { t, a, l, came, kind, away: a.in_zone === 'out' || a.out_zone === 'out' };
+  });
+}
+const leaveName = l => /ป่วย/.test(l.type) ? 'ลาป่วย' : /กิจ/.test(l.type) ? 'ลากิจ' : 'ลา' + l.type.replace(/^ลา/, '');
+const status = r => [r.came && r.a.late ? `<span class="pill late">สาย ${r.a.late} นาที</span>` : r.came && !r.away ? '<span class="pill ok">ปกติ</span>' : '', r.away ? '<span class="pill trip">นอกโรงเรียน</span>' : '', r.a.trip ? `<span class="pill trip">ไปราชการ</span>` : '', r.l ? `<span class="pill leave">${esc(leaveName(r.l))}${r.l.s === 'wait' ? ' (รออนุญาต)' : ''}</span>` : '', r.kind === 'none' && !r.l ? '<span class="pill none">ยังไม่ลงเวลา</span>' : ''].join('');
+const count = (rs, f) => rs.filter(f).length;
+const leaveWarn = () => D.leaveOk ? '' : '<p class="err noprint">ดึงข้อมูลจากระบบลาไม่ได้ ข้อมูลการลาอาจไม่ครบ</p>';
+const monthEnd = m => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).toISOString().slice(0, 10);
+async function today() { if (!day) { const g = new Date(Date.now() + 7 * 3600e3).toISOString(); day = g.slice(0, 10); month = g.slice(0, 7); } }
+
+const VIEWS = {
+  async day() {
+    await today(); D = await api(`days?a=${day}&b=${day}`);
+    const rs = rowsOf(day), n = f => count(rs, f), order = { none: 0, come: 1, trip: 2, leave: 3 };
+    $('#v').innerHTML = `<div class="row"><h2 class="grow">${longDate(day)}</h2><div><input type="date" aria-label="เลือกวันที่" value="${day}" onchange="if(this.value){day=this.value;show('day')}"></div><button class="btn" onclick="bookSpan='day';show('book')">เปิดเล่มวันนี้</button></div>${leaveWarn()}
+    <div class="kpis">${[['k2', 'มาแล้ว', n(r => r.came)], ['k5', 'ยังไม่ลงเวลา', n(r => r.kind === 'none')], ['k3', 'สาย', n(r => r.a.late)], ['k1', 'ไปราชการ', n(r => r.kind === 'trip')], ['k4', 'ลา', n(r => r.kind === 'leave')]].map(k => `<div class="kpi ${k[0]}">${k[1]}<b>${k[2]}</b></div>`).join('')}</div>
+    ${D.reqs.length ? `<h2>รอ ผอ. รับรอง ${D.reqs.length} เรื่อง</h2>${role === 'admin' && !D.hasDirector ? '<p class="err">ยังไม่ได้ตั้งรหัสของ ผอ. ไปที่ ตั้งค่า เพื่อตั้งรหัส</p>' : ''}<div class="form">${D.reqs.map(q => `<div class="card stack" style="gap:6px"><h3>${esc(q.name)} ${q.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'}</h3><p>${shortDate(q.day)}${q.day2 !== q.day ? ' ถึง ' + shortDate(q.day2) : ''}${q.in_t ? ' เวลามา ' + q.in_t : ''}${q.out_t ? ' เวลากลับ ' + q.out_t : ''}</p><p class="sub">${esc(q.reason)}</p>${role === 'director' ? `<p class="err" role="alert"></p><div class="row"><button class="btn g grow" onclick="decide(this,${q.id},true)">รับรอง</button><button class="btn l grow" onclick="decide(this,${q.id},false)">ไม่รับรอง</button></div>` : ''}</div>`).join('')}</div>` : ''}
+    <div class="card tw"><table class="t"><thead><tr><th scope="col">ชื่อ</th><th scope="col">มา</th><th scope="col">กลับ</th><th scope="col">สถานะ</th>${role === 'admin' ? '<th scope="col"><span class="sub">แก้ไข</span></th>' : ''}</tr></thead><tbody>
+    ${[...rs].sort((a, b) => order[a.kind] - order[b.kind]).map(r => `<tr><th scope="row">${esc(r.t.name)}</th><td>${r.a.in_t || '–'}</td><td>${r.a.out_t || '–'}</td><td>${status(r)}${r.a.note ? `<br><span class="sub">${esc(r.a.note)}</span>` : ''}</td>${role === 'admin' ? `<td><button class="btn s l" aria-label="แก้เวลา ${esc(r.t.name)}" onclick="editTime(${r.t.id})">แก้</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="5">ยังไม่มีรายชื่อครู ${role === 'admin' ? '<button class="btn s" onclick="show(\'teachers\')">เพิ่มครู</button>' : ''}</td></tr>`}</tbody></table></div>`;
+  },
+
+  async month() {
+    await today(); D = await api(`days?a=${month}-01&b=${monthEnd(month)}`);
+    const end = monthEnd(month), sum = monthSum();
+    $('#v').innerHTML = `<div class="row"><h2 class="grow">สรุปเดือน ${MON[+month.slice(5) - 1]} ${+month.slice(0, 4) + 543}</h2><div><input type="month" aria-label="เลือกเดือน" value="${month}" onchange="if(this.value){month=this.value;show('month')}"></div><button class="btn l" onclick="csv()">ส่งออก Excel (CSV)</button><button class="btn" onclick="bookSpan='month';show('book')">เปิดเล่มทั้งเดือน</button></div>${leaveWarn()}
+    <div class="card tw"><table class="t"><thead><tr>${['ชื่อ', 'มา (วัน)', 'สาย (ครั้ง)', 'นอกโรงเรียน (วัน)', 'ไปราชการ (วัน)', 'ลา (วัน)'].map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${sum.map(r => `<tr><th scope="row">${esc(r[0])}</th>${r.slice(1).map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="sub">วันลานับเฉพาะวันจันทร์ถึงศุกร์ ยังไม่ได้หักวันหยุดราชการ</p>`;
+  },
+
+  async book() {
+    await today();
+    const one = bookSpan === 'day', a = one ? day : month + '-01', b = one ? day : monthEnd(month), tick = ++bookTick;
+    D = await api(`days?a=${a}&b=${b}&sig=1`);
+    const days = one ? [day] : [...new Set(D.att.map(x => x.day))].sort();   // ทั้งเดือน: เฉพาะวันที่มีการลงเวลา
+    const name = `บัญชีลงเวลา_${one ? day : month}.pdf`;
+    $('#v').innerHTML = `<div class="card row noprint"><div><label for="bs">เปิดเล่มแบบ</label><select id="bs" onchange="bookSpan=this.value;show('book')"><option value="day">วันเดียว</option><option value="month" ${one ? '' : 'selected'}>ทั้งเดือน พร้อมปก</option></select></div>
+    <div><label for="bd">${one ? 'วันที่' : 'เดือน'}</label>${one ? `<input id="bd" type="date" value="${day}" onchange="if(this.value){day=this.value;show('book')}">` : `<input id="bd" type="month" value="${month}" onchange="if(this.value){month=this.value;show('book')}">`}</div><span class="grow"></span><button class="btn l" id="bpdf" disabled>ดาวน์โหลด PDF</button><button class="btn" id="bprint" disabled>พิมพ์</button></div>${leaveWarn()}
+    <p class="noprint sub" id="bmsg" role="status">${days.length ? 'กำลังเปิดเล่ม...' : 'เดือนนี้ยังไม่มีการลงเวลา'}</p>
+    <div class="row noprint" id="bnav" style="justify-content:center;flex-wrap:nowrap" hidden><button class="btn l" id="bprev" aria-label="หน้าก่อน" style="flex:none">ก่อน</button><select id="bpage" aria-label="ไปที่หน้า" style="width:auto;min-width:0"></select><button class="btn l" id="bnext" aria-label="หน้าถัดไป" style="flex:none">ถัดไป</button></div><div id="book" tabindex="0" aria-label="เล่มลงเวลา"></div>`;
+    if (!days.length) return;
+    const pages = await makeBook(D, days, one ? null : month, () => tick !== bookTick || !$('#book'));
+    if (!pages) return;
+    const box = $('#book'), sel = $('#bpage'); bookUrls.forEach(u => URL.revokeObjectURL(u)); bookUrls = pages.map(p => URL.createObjectURL(p.blob));
+    box.innerHTML = pages.map((p, i) => `<img src="${bookUrls[i]}" alt="${esc(p.title)}">`).join('');
+    await Promise.all([...box.children].map(i => i.decode().catch(() => { })));
+    sel.innerHTML = pages.map((p, i) => `<option value="${i}">${i + 1}/${pages.length} ${esc(p.title)}</option>`).join('');
+    $('#bmsg').hidden = true; $('#bnav').hidden = pages.length < 2; $('#bpdf').disabled = $('#bprint').disabled = false;
+    let cur = 0;
+    const mark = () => { sel.value = cur; $('#bprev').disabled = cur === 0; $('#bnext').disabled = cur === pages.length - 1; };
+    const go = i => { cur = Math.max(0, Math.min(pages.length - 1, i)); box.scrollTo({ left: box.children[cur].offsetLeft - box.offsetLeft - (box.clientWidth - box.children[cur].clientWidth) / 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); mark(); };
+    $('#bprev').onclick = () => go(cur - 1); $('#bnext').onclick = () => go(cur + 1); sel.onchange = () => go(+sel.value);
+    let st; box.onscroll = () => { clearTimeout(st); st = setTimeout(() => { const m = box.scrollLeft + box.clientWidth / 2; cur = [...box.children].reduce((k, e, i, l) => Math.abs(e.offsetLeft - box.offsetLeft + e.clientWidth / 2 - m) < Math.abs(l[k].offsetLeft - box.offsetLeft + l[k].clientWidth / 2 - m) ? i : k, 0); mark(); }, 120); };
+    mark();
+    $('#bprint').onclick = () => print();
+    $('#bpdf').onclick = e => busy(e.target, async () => { const u = URL.createObjectURL(await makePdf(pages)), l = document.createElement('a'); l.href = u; l.download = name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); });
+  },
+
+  async teachers() {
+    const r = await api('teachers'), on = r.teachers.filter(t => t.active), off = r.teachers.filter(t => !t.active); TS = r;
+    const row = t => { const ds = r.devices.filter(d => d.teacher_id === t.id); return `<tr><th scope="row">${esc(t.name)}<br><span class="sub">${esc(t.pos)}</span></th><td>${ds.map(d => `<div class="row"><span>${esc(d.label)}<br><span class="sub">ผูกเมื่อ ${shortDate(new Date(d.created + 7 * 3600e3).toISOString().slice(0, 10))}</span></span><button class="btn s r" onclick="unbind(this,${t.id},${d.id})">ยกเลิก</button></div>`).join('') || `<span class="sub">${t.code_exp > Date.now() ? 'ออกรหัสแล้ว รอผูก' : 'ยังไม่ได้ผูกเครื่อง'}</span>`}</td><td><div class="row"><button class="btn s" onclick="code(this,${t.id})">ออกรหัส</button><button class="btn s l" onclick="editT(${t.id})">${t.leave_id ? 'ปิดใช้' : 'แก้ไข'}</button><button class="btn s l" aria-label="เลื่อน ${esc(t.name)} ขึ้น" onclick="act(this,{id:${t.id},act:'up'})">ขึ้น</button><button class="btn s l" aria-label="เลื่อน ${esc(t.name)} ลง" onclick="act(this,{id:${t.id},act:'down'})">ลง</button></div></td></tr>`; };
+    $('#v').innerHTML = `<div class="row"><h2 class="grow">ครู ${on.length} คน</h2><button class="btn" onclick="addT('')">เพิ่มครู</button></div><p class="sub">ลำดับในหน้านี้คือลำดับในเล่ม ครู 1 คนผูกได้หลายเครื่อง แต่ 1 เครื่องใช้ได้คนเดียว รายชื่อมาจากระบบลาอัตโนมัติ ถ้าจะแก้ชื่อให้แก้ที่ระบบลา ส่วนปุ่มเพิ่มครูใช้กับคนที่ไม่มีในระบบลา</p>
+    <div class="card tw"><table class="t"><thead><tr><th scope="col">ชื่อ</th><th scope="col">เครื่อง</th><th scope="col">จัดการ</th></tr></thead><tbody>${on.map(row).join('') || '<tr><td colspan="3">ยังไม่มีรายชื่อครู</td></tr>'}</tbody></table></div>
+    ${off.length ? `<h2>ปิดใช้แล้ว</h2><div class="card">${off.map(t => `<div class="row"><span class="grow">${esc(t.name)}</span><button class="btn s l" onclick="act(this,{id:${t.id},act:'on'})">เปิดใช้</button></div>`).join('')}</div>` : ''}`;
+  },
+
+  async qr() {
+    const q = qrcode(0, 'M'); q.addData(location.origin + '/time/'); q.make();
+    $('#v').innerHTML = `<div class="row noprint"><h2 class="grow">QR สำหรับติดที่โรงเรียน</h2><button class="btn l" onclick="copy('${location.origin}/time/?openExternalBrowser=1','คัดลอกลิงก์แล้ว')">คัดลอกลิงก์ส่ง LINE</button><button class="btn" onclick="print()">พิมพ์</button></div>
+    <div class="card poster"><img src="logo.png" alt="ตราโรงเรียน" style="height:110px"><h1>สแกนลงเวลา</h1><p>โรงเรียนบ้านไร่</p>${q.createSvgTag({ scalable: true, margin: 4 })}<p>เปิดกล้องมือถือ สแกน แล้วแตะ "ลงเวลา"</p></div>`;
+  },
+
+  async settings() {
+    await today(); const r = await api(`days?a=${day}&b=${day}`), s = r.s, i = (k, l, a = '') => `<div><label for="s_${k}">${l}</label><input id="s_${k}" value="${esc(s[k])}" ${a}></div>`;
+    $('#v').innerHTML = `<div class="card stack"><h2>ตำแหน่งโรงเรียน</h2><p>${s.lat == null ? '<span class="err">ยังไม่ได้ตั้ง ครูจะยังลงเวลาไม่ได้</span>' : `ตั้งแล้ว <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${s.lat},${s.lng}">ดูในแผนที่</a>`}</p><p class="sub">ไปยืนกลางโรงเรียน เปิดหน้านี้ในมือถือ แล้วกดปุ่ม หรือวางพิกัดจาก Google Maps</p>
+    <button class="btn" id="here">ใช้ตำแหน่งที่ฉันยืนอยู่</button><div class="row"><div class="grow"><label for="s_pos">พิกัด (ละติจูด, ลองจิจูด)</label><input id="s_pos" value="${s.lat == null ? '' : s.lat + ', ' + s.lng}" inputmode="text"></div><button class="btn l" id="setpos" style="align-self:flex-end">บันทึกพิกัด</button></div><p class="err" role="alert"></p></div>
+    <form class="card stack" id="sf"><h2>เวลาและระยะ</h2><div class="form">${i('lateAfter', 'มาหลังเวลานี้นับว่าสาย', 'type="time" required')}${i('outFrom', 'เริ่มลงเวลากลับได้', 'type="time" required')}${i('near', 'ระยะที่นับว่าอยู่ในโรงเรียน (เมตร)', 'type="number" min="30" max="5000" required')}${i('max', 'ระยะไกลสุดที่ลงเวลาได้ (เมตร)', 'type="number" min="50" max="50000" required')}</div>
+    <h2>เล่มลงเวลา</h2><div class="form">${i('school', 'ชื่อโรงเรียน')}${i('area', 'สังกัด')}${i('director', 'ชื่อผู้อำนวยการ')}${i('checker', 'ชื่อผู้ตรวจสอบ (เว้นว่างได้)')}<div><label for="s_sigMode">ช่องลายมือชื่อ</label><select id="s_sigMode"><option value="blank">เว้นว่างไว้เซ็นเอง</option><option value="auto" ${s.sigMode === 'auto' ? 'selected' : ''}>ใส่ลายเซ็นครูอัตโนมัติเมื่อลงเวลา</option></select></div></div><p class="err" role="alert"></p><button class="btn">บันทึก</button></form>
+    <form class="card stack" id="pf"><h2>รหัสเข้าใช้</h2><p class="sub">${r.hasDirector ? 'ตั้งรหัสของ ผอ. แล้ว' : 'ยังไม่ได้ตั้งรหัสของ ผอ. ถ้าไม่ตั้ง จะไม่มีใครกดรับรองได้'}</p><div class="form"><div><label for="pr">รหัสของ</label><select id="pr"><option value="director">ผู้อำนวยการ</option><option value="admin">แอดมิน / ธุรการ</option></select></div><div><label for="pp">รหัสใหม่ (อย่างน้อย 6 ตัว)</label><input id="pp" type="password" minlength="6" autocomplete="new-password" required></div></div><p class="err" role="alert"></p><button class="btn">ตั้งรหัส</button></form>`;
+    const setPos = async p => { await api('settings', p); toast('บันทึกตำแหน่งแล้ว'); show('settings'); };
+    $('#here').onclick = e => busy(e.target, async () => { const p = await locate(); if (p.acc > 100) throw new Error(`ตำแหน่งยังไม่แม่นพอ (คลาดเคลื่อน ${Math.round(p.acc)} เมตร) ออกไปที่โล่งแล้วกดใหม่`); await setPos({ lat: p.lat, lng: p.lng }); });
+    $('#setpos').onclick = e => busy(e.target, async () => { const m = $('#s_pos').value.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/); if (!m) throw new Error('พิกัดไม่ถูกต้อง ตัวอย่าง 17.9512, 98.6847'); await setPos({ lat: +m[1], lng: +m[2] }); });
+    $('#sf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('settings', Object.fromEntries(['lateAfter', 'outFrom', 'near', 'max', 'school', 'area', 'director', 'checker', 'sigMode'].map(k => [k, $('#s_' + k).value]))); toast('บันทึกแล้ว'); }); };
+    $('#pf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('pin', { role: $('#pr').value, pin: $('#pp').value }); toast('ตั้งรหัสแล้ว'); show('settings'); }); };
+  },
+
+  async log() {
+    const r = await api('audit');
+    $('#v').innerHTML = `<h2>ประวัติการแก้ไข 100 รายการล่าสุด</h2><div class="card tw"><table class="t"><thead><tr><th scope="col">เมื่อ</th><th scope="col">โดย</th><th scope="col">รายการ</th></tr></thead><tbody>${r.list.map(x => { const d = new Date(x.ts + 7 * 3600e3).toISOString(); return `<tr><td>${shortDate(d.slice(0, 10))} ${d.slice(11, 16)}</td><td>${{ admin: 'แอดมิน', director: 'ผอ.' }[x.who] || esc(x.who)}</td><td><b>${esc(x.action)}</b> ${esc(x.detail)}</td></tr>`; }).join('') || '<tr><td colspan="3">ยังไม่มีรายการ</td></tr>'}</tbody></table></div>`;
+  }
+};
+let TS = null, bookTick = 0, bookUrls = [];
+
+/* ---------- คำสั่ง ---------- */
+const decide = (b, id, ok) => busy(b, async () => { await api('decide', { id, ok }); toast(ok ? 'รับรองแล้ว' : 'บันทึกว่าไม่รับรอง'); show('day'); });
+const act = (b, body) => busy(b, async () => { await api('teacher', body); show('teachers'); });
+const copy = async (t, m) => { try { await navigator.clipboard.writeText(t); toast(m); } catch { prompt('คัดลอกข้อความนี้', t); } };
+function unbind(b, id, dev) { if (confirm('ยกเลิกเครื่องนี้ ครูจะต้องขอรหัสใหม่เพื่อผูกอีกครั้ง')) act(b, { id, act: 'unbind', dev }); }
+const code = (b, id) => busy(b, async () => {
+  const r = await api('teacher', { id, act: 'code' }), msg = `${r.name}\nรหัสผูกเครื่องลงเวลา: ${r.code}\nเปิดลิงก์นี้แล้วใส่รหัส (ใช้ได้ครั้งเดียว ภายใน 7 วัน)\n${location.origin}/time/?openExternalBrowser=1`;
+  sheet(`<div class="stack"><h2>รหัสของ ${esc(r.name)}</h2><p class="code">${r.code}</p><p>ใช้ได้ครั้งเดียว ภายใน 7 วัน ส่งให้เจ้าตัวเท่านั้น รหัสจะไม่แสดงอีกหลังปิดหน้านี้</p><button class="btn" id="cp">คัดลอกข้อความส่งครู</button><button class="btn l" onclick="closeSheet();show('teachers')">ปิด</button></div>`);
+  $('#cp').onclick = () => copy(msg, 'คัดลอกแล้ว');
+});
+function addT(text) {
+  sheet(`<form class="stack" id="af"><h2>เพิ่มครู</h2><div><label for="al">บรรทัดละ 1 คน ใส่ตำแหน่งหลังเครื่องหมาย |</label><textarea id="al" rows="9" placeholder="นายตัวอย่าง ใจดี | ครูชำนาญการ" required>${esc(text)}</textarea></div><p class="err" role="alert"></p><button class="btn">เพิ่ม</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
+  $('#af').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('teachers', { list: $('#al').value.split('\n').map(x => x.split('|')).map(x => ({ name: x[0], pos: x[1] || '' })) }); closeSheet(); toast(`เพิ่ม ${r.added} คน`); show('teachers'); }); };
+}
+function editT(id) {
+  const t = TS.teachers.find(x => x.id === id);
+  sheet(`<form class="stack" id="ef"><h2>${esc(t.name)}</h2>${t.leave_id ? '<p>ชื่อและตำแหน่งแก้ที่ระบบลา</p>' : ''}<div ${t.leave_id ? 'hidden' : ''}><label for="en">ชื่อ-สกุล</label><input id="en" value="${esc(t.name)}" required></div><div ${t.leave_id ? 'hidden' : ''}><label for="ep">ตำแหน่ง</label><input id="ep" value="${esc(t.pos)}"></div><p class="err" role="alert"></p><button class="btn" ${t.leave_id ? 'hidden' : ''}>บันทึก</button><button type="button" class="btn r" id="eo">ปิดใช้ (ย้ายหรือลาออก)</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
+  $('#ef').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('teacher', { id, act: 'save', name: $('#en').value, pos: $('#ep').value }); closeSheet(); show('teachers'); }); };
+  $('#eo').onclick = e => { if (confirm('ปิดใช้ครูคนนี้ เวลาที่ลงไว้แล้วยังอยู่ในเล่ม')) busy(e.target, async () => { await api('teacher', { id, act: 'off' }); closeSheet(); show('teachers'); }); };
+}
+function editTime(id) {
+  const t = D.teachers.find(x => x.id === id), a = D.att.find(x => x.teacher_id === id && x.day === day) || {};
+  sheet(`<form class="stack" id="tf"><h2>แก้เวลา ${esc(t.name)}</h2><p>${longDate(day)}</p><div class="two"><div><label for="ti">เวลามา</label><input type="time" id="ti" value="${a.in_t || ''}"></div><div><label for="to">เวลากลับ</label><input type="time" id="to" value="${a.out_t || ''}"></div></div><div><label for="tn">หมายเหตุในเล่ม</label><input id="tn" maxlength="60" value="${esc(a.note)}"></div><div><label for="tw">เหตุผลที่แก้ (เก็บในประวัติ)</label><input id="tw" required></div><p class="err" role="alert"></p><button class="btn">บันทึก</button><button type="button" class="btn l" onclick="closeSheet()">ยกเลิก</button></form>`);
+  $('#tf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('edit', { id, day, in_t: $('#ti').value, out_t: $('#to').value, note: $('#tn').value, why: $('#tw').value }); closeSheet(); toast('แก้เวลาแล้ว'); show('day'); }); };
+}
+
+/* ---------- สรุปเดือน ---------- */
+function monthSum() {
+  const a = month + '-01', b = monthEnd(month), days = [];
+  for (let d = Date.parse(a); d <= Date.parse(b); d += 864e5) days.push(new Date(d).toISOString().slice(0, 10));
+  return D.teachers.filter(t => t.active || D.att.some(x => x.teacher_id === t.id)).map(t => {
+    const at = D.att.filter(x => x.teacher_id === t.id), came = at.filter(x => x.in_t || x.out_t), cd = new Set(came.map(x => x.day)), lv = D.leaves.filter(l => l.id === t.id && l.s === 'ok');
+    return [t.name, came.length, came.filter(x => x.late).length, came.filter(x => x.in_zone === 'out' || x.out_zone === 'out').length, at.filter(x => x.trip).length, days.filter(d => wd(d) % 6 && !cd.has(d) && lv.some(l => l.a <= d && l.b >= d)).length];
+  });
+}
+function csv() {
+  const q = v => { v = String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; };
+  const rows = [['ชื่อ', 'มา (วัน)', 'สาย (ครั้ง)', 'นอกโรงเรียน (วัน)', 'ไปราชการ (วัน)', 'ลา (วัน)'], ...monthSum()];
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' })); a.download = `สรุปลงเวลา_${month}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+start();
