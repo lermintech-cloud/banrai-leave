@@ -9,6 +9,7 @@ const DEFAULTS = {
   lat: null, lng: null,
   near: 250,        // เมตร: ไม่เกินนี้นับว่า "ในโรงเรียน"
   max: 7000,        // เมตร: ไกลกว่านี้ลงเวลาไม่ได้
+  gpsMode: 'always', // always = เช็คตำแหน่งทุกครั้ง, first = เช็คแค่ครั้งแรกของแต่ละเครื่อง
   lateAfter: '08:30',
   outFrom: '16:30',
   teacherBook: 'all', // ครูดูเล่ม: all = ทั้งเล่ม, own = เฉพาะของตัวเอง, off = ปิด
@@ -108,6 +109,8 @@ async function guard(c, kind) {
   if (r && r.n >= 10 && Date.now() - r.ts < 9e5) throw new Err('ใส่รหัสผิดหลายครั้ง กรุณารอ 15 นาที', 429);
 }
 const miss = (c, kind) => run(c.db, 'INSERT INTO time_tries(k,n,ts) VALUES(?1,1,?2) ON CONFLICT(k) DO UPDATE SET n=CASE WHEN ?2-ts<900000 THEN n+1 ELSE 1 END, ts=?2', kind + c.ip, Date.now());
+// โหมดเช็คครั้งแรก: เครื่องที่เคยลงเวลาผ่านการเช็คตำแหน่งแล้ว ไม่ต้องเช็คอีก
+const needGps = async (c, me) => c.S.gpsMode !== 'first' || !(await one(c.db, "SELECT 1 x FROM time_att WHERE teacher_id=?1 AND ((in_dev=?2 AND in_zone IN ('in','out')) OR (out_dev=?2 AND out_zone IN ('in','out'))) LIMIT 1", me.id, me.dev));
 const lateMin = (S, day, t) => weekday(day) && t > S.lateAfter ? mins(t) - mins(S.lateAfter) : 0;
 
 /* ---------- อ่านข้อมูลจากระบบลา (ฐานข้อมูลเดียวกัน) ใบลาอ่านอย่างเดียว • ตาราง settings แก้ได้เฉพาะรายชื่อครู ทีละคน ผ่าน leaveAdd/leaveEdit/leaveCut เท่านั้น ---------- */
@@ -156,7 +159,7 @@ const norm = s => text(s, 120).replace(/\s+/g, ' ');
 
 /* ---------- คำสั่ง ---------- */
 const pub = run => ({ run }), dev = run => ({ run, device: true }), staff = run => ({ run, role: 'any' }), admin = run => ({ run, role: 'admin' }), director = run => ({ run, role: 'director' });
-const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, placed: S.lat != null });
+const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, gpsMode: S.gpsMode, placed: S.lat != null });
 
 const ROUTES = {
   /* ===== ครู ===== */
@@ -167,7 +170,7 @@ const ROUTES = {
     const reqs = await all(c.db, 'SELECT id,type,day,day2,status FROM time_requests WHERE teacher_id=? ORDER BY id DESC LIMIT 5', me.id);
     if (c.S.sigMode === 'auto') await fillSigs(c, [me]);
     // ต่ออายุการจำเครื่องทุกครั้งที่ใช้งาน
-    return json({ bound: true, name: me.name, hasSig: !!me.sig, now: t, today: hist.find(h => h.day === t.day) || null, hist, reqs, s: pubS(c.S) }, 200, { 'set-cookie': setCookie(c.url, 'bt_dev', cookie(c.req, 'bt_dev'), YEAR) });
+    return json({ bound: true, needGps: await needGps(c, me), name: me.name, hasSig: !!me.sig, now: t, today: hist.find(h => h.day === t.day) || null, hist, reqs, s: pubS(c.S) }, 200, { 'set-cookie': setCookie(c.url, 'bt_dev', cookie(c.req, 'bt_dev'), YEAR) });
   }),
   'POST bind': pub(async c => {
     if (await device(c)) throw new Err('เครื่องนี้ผูกกับครูอยู่แล้ว');
@@ -186,13 +189,16 @@ const ROUTES = {
   }),
   'POST punch': dev(async c => {
     const { S, me, body: b } = c, t = now();
+    let zone = 'skip';   // skip = ลงเวลาโดยไม่ได้เช็คตำแหน่ง
+    if (await needGps(c, me)) {
     if (S.lat == null) throw new Err('แอดมินยังไม่ได้ตั้งตำแหน่งโรงเรียน');
     const { lat, lng, acc } = b;
     if (![lat, lng, acc].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || acc < 0) throw new Err('อ่านตำแหน่งไม่ได้ กรุณาลองใหม่');
     if (acc > 2000) throw new Err('ตำแหน่งไม่แม่นพอ กรุณาเปิด "ตำแหน่งที่แม่นยำ" ในมือถือแล้วลองใหม่');
     const d = meters(S.lat, S.lng, lat, lng);
     if (d > S.max) throw new Err(`อยู่ไกลจากโรงเรียนเกิน ${S.max >= 1000 ? S.max / 1000 + ' กม.' : S.max + ' เมตร'} ลงเวลาไม่ได้ ถ้าไปราชการ กรุณาแจ้งไปราชการ`);
-    const zone = d - Math.min(acc, 50) <= S.near ? 'in' : 'out';   // เผื่อความคลาดเคลื่อนของมือถือไม่เกิน 50 เมตร
+    zone = d - Math.min(acc, 50) <= S.near ? 'in' : 'out';   // เผื่อความคลาดเคลื่อนของมือถือไม่เกิน 50 เมตร
+    }
     if (b.kind === 'in') {
       if (t.time >= S.outFrom) throw new Err('เลยเวลาลงเวลามาแล้ว ถ้าลืม กรุณาแจ้งลืมลงเวลา');
       await run(c.db, 'INSERT INTO time_att(teacher_id,day,in_t,in_zone,in_dev,late) VALUES(?,?,?,?,?,?) ON CONFLICT(teacher_id,day) DO UPDATE SET in_t=excluded.in_t,in_zone=excluded.in_zone,in_dev=excluded.in_dev,late=excluded.late WHERE time_att.in_t IS NULL', me.id, t.day, t.time, zone, me.dev, lateMin(S, t.day, t.time));
@@ -386,6 +392,7 @@ const ROUTES = {
     for (const [k, lo, hi] of [['near', 30, 5000], ['max', 50, 50000]]) if (k in b) { const n = Math.round(+b[k]); if (!(n >= lo && n <= hi)) throw new Err('ระยะไม่ถูกต้อง'); s[k] = n; }
     if (s.max < s.near) throw new Err('ระยะไกลสุดต้องไม่น้อยกว่าระยะในโรงเรียน');
     if ('lat' in b) { const la = b.lat, ln = b.lng; if (!Number.isFinite(la) || !Number.isFinite(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180) throw new Err('ตำแหน่งไม่ถูกต้อง'); s.lat = la; s.lng = ln; }
+    if ('gpsMode' in b && b.gpsMode !== s.gpsMode) { s.gpsMode = b.gpsMode === 'first' ? 'first' : 'always'; await audit(c, 'เปลี่ยนการเช็คตำแหน่ง', s.gpsMode === 'first' ? 'เช็คแค่ครั้งแรก' : 'เช็คทุกครั้ง'); }
     if ('teacherBook' in b) s.teacherBook = ['all', 'own', 'off'].includes(b.teacherBook) ? b.teacherBook : 'off';
     if ('sigMode' in b) s.sigMode = b.sigMode === 'auto' ? 'auto' : 'blank';
     await kvSet(c.db, 'main', s); await audit(c, 'แก้ตั้งค่า', Object.keys(b).join(', '));
