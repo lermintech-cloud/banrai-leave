@@ -12,7 +12,6 @@ const DEFAULTS = {
   gpsMode: 'always', // always = เช็คตำแหน่งทุกครั้ง, first = เช็คแค่ครั้งแรกของแต่ละเครื่อง
   lateAfter: '08:30',
   outFrom: '16:30',
-  teaseOn: true, teaseFrom: 'ระบบลงเวลา', // ข้อความแซวเมื่อครูลืมกด (เห็นเฉพาะเจ้าตัว)
   teacherBook: 'all', // ครูดูเล่ม: all = ทั้งเล่ม, own = เฉพาะของตัวเอง, off = ปิด
   sigMode: 'auto',  // blank = พิมพ์แล้วเซ็นเอง, auto = ใส่ลายเซ็นของครูเมื่อลงเวลา
 };
@@ -170,7 +169,7 @@ const certList = c => all(c.db, `SELECT * FROM (
   SELECT x.teacher_id id, t.name, x.day, 'late' k, x.in_t, x.late FROM ${ATT} x JOIN time_teachers t ON t.id=x.teacher_id WHERE x.late>0 AND x.day<=?1 AND NOT EXISTS (SELECT 1 FROM time_requests r WHERE r.teacher_id=x.teacher_id AND r.day=x.day AND r.type='forgot' AND r.status='wait' AND r.in_t IS NOT NULL)
   UNION ALL SELECT x.teacher_id, t.name, x.day, 'out', x.in_t, 0 FROM ${ATT} x JOIN time_teachers t ON t.id=x.teacher_id WHERE x.in_t IS NOT NULL AND x.out_t IS NULL AND x.trip IS NULL AND COALESCE(x.co,0)=0 AND x.day<?1 AND NOT EXISTS (SELECT 1 FROM time_requests r WHERE r.teacher_id=x.teacher_id AND r.day=x.day AND r.type='forgot' AND r.status='wait' AND r.out_t IS NOT NULL)
   ) ORDER BY day DESC, name LIMIT 600`, now().day);
-const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, gpsMode: S.gpsMode, tease: S.teaseOn ? S.teaseFrom : '', placed: S.lat != null });
+const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, gpsMode: S.gpsMode, placed: S.lat != null });
 
 const ROUTES = {
   /* ===== ครู ===== */
@@ -455,8 +454,6 @@ const ROUTES = {
     if (s.max < s.near) throw new Err('ระยะไกลสุดต้องไม่น้อยกว่าระยะในโรงเรียน');
     if ('lat' in b) { const la = b.lat, ln = b.lng; if (!Number.isFinite(la) || !Number.isFinite(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180) throw new Err('ตำแหน่งไม่ถูกต้อง'); s.lat = la; s.lng = ln; }
     if ('gpsMode' in b && b.gpsMode !== s.gpsMode) { s.gpsMode = b.gpsMode === 'first' ? 'first' : 'always'; await audit(c, 'เปลี่ยนการเช็คตำแหน่ง', s.gpsMode === 'first' ? 'เช็คแค่ครั้งแรก' : 'เช็คทุกครั้ง'); }
-    if ('teaseOn' in b) s.teaseOn = b.teaseOn === true || b.teaseOn === 'on';
-    if ('teaseFrom' in b) s.teaseFrom = text(b.teaseFrom, 60) || DEFAULTS.teaseFrom;
     if ('teacherBook' in b) s.teacherBook = ['all', 'own', 'off'].includes(b.teacherBook) ? b.teacherBook : 'off';
     if ('sigMode' in b) s.sigMode = b.sigMode === 'auto' ? 'auto' : 'blank';
     await kvSet(c.db, 'main', s); await audit(c, 'แก้ตั้งค่า', Object.keys(b).join(', '));

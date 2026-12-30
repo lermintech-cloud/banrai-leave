@@ -52,7 +52,6 @@ function render() {
 const tags = h => !h.trip && !h.late && (h.cl || h.co) ? '<span class="pill ok">ผอ. รับรอง</span>' : h.trip ? '<span class="pill trip">ไปราชการ</span>' : h.late ? '<span class="pill late">สาย</span>' : h.in_zone === 'out' || h.out_zone === 'out' ? '<span class="pill trip">นอกโรงเรียน</span>' : '<span class="pill ok">ปกติ</span>';
 
 /* กดหลังเวลาสาย: ถามก่อนว่าเพิ่งมาถึง หรือมาแล้วแต่ลืมกด • เวลาที่กดจริงบันทึกไว้เสมอ เวลาที่มาถึงใช้เมื่อ ผอ. รับรอง */
-const TEASE = ['มาถึงก่อนใคร แต่มือถือยังไม่ตื่นใช่ไหมครับ 😄', 'ตัวมาแล้ว ใจมาแล้ว เหลือแค่นิ้วยังไม่ได้กดครับ', 'พรุ่งนี้กดก่อนชงกาแฟนะครับ กาแฟไม่หนีไปไหน ☕', 'ลืมกดไม่เป็นไรครับ อย่าลืมกลับบ้านก็พอ', 'ขยันจนลืมลงเวลา แบบนี้โกรธไม่ลงครับ 😊', 'ปุ่มเขียวฝากบอกว่าคิดถึงครับ พรุ่งนี้มากดเช้า ๆ นะ', 'มาเช้าทุกวัน แต่ปุ่มไม่เคยรู้เลยครับ 😆'];
 function pressIn(btn) {
   const c = clock(), now = c.slice(11, 16), w = wd(c.slice(0, 10));
   if (!(w % 6) || now <= M.s.lateAfter) return punch('in', btn);
@@ -67,8 +66,7 @@ function forgotIn() {
     const p = M.needGps ? await locate() : {}; await api('punch', { kind: 'in', ...p });
     try { await api('request', { type: 'forgot', day, in_t: t, reason: 'มาถึงแล้วแต่ลืมกดลงเวลา' }); } catch (x) { closeSheet(); await load(); return toast('ลงเวลาแล้ว แต่ส่งเรื่องไม่สำเร็จ กรุณาแจ้งลืมลงเวลาอีกครั้ง'); }
     await load();
-    if (!M.s.tease) { closeSheet(); return toast('ลงเวลาแล้ว รอ ผอ. รับรอง'); }
-    sheet(`<div class="stack" style="text-align:center"><p style="font-size:24px;font-weight:700;line-height:1.5">${TEASE[Math.floor(Math.random() * TEASE.length)]}</p><p class="sub">จาก ${esc(M.s.tease)}</p><p>ลงเวลาแล้ว ส่งเวลา ${t} น. ให้ ผอ. รับรองเรียบร้อย</p><button class="btn g" onclick="closeSheet()">รับทราบครับ/ค่ะ</button></div>`);
+    closeSheet(); toast('ลงเวลาแล้ว รอ ผอ. รับรอง');
   }); };
 }
 async function punch(kind, btn) {
