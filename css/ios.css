@@ -224,3 +224,26 @@ canvas.sig{border:1.5px dashed #c7c7cc;border-radius:16px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media print{body{background:#fff!important}}
+
+/* ---------- หน้าแรก: แยก 2 ระบบ (ลงเวลา / ลา) ---------- */
+.hero:has(.systems){max-width:1080px;padding-top:44px}
+.systems{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:30px;text-align:left}
+.sys{background:#fff;border-radius:30px;padding:22px;box-shadow:var(--shadow2);display:flex;flex-direction:column;gap:14px}
+.sys header{display:flex;align-items:center;gap:14px;padding:2px 2px 6px}
+.sys header i{flex:none;width:54px;height:54px;border-radius:17px;display:grid;place-items:center;color:#fff}
+.sys header .ic{width:28px;height:28px;stroke:#fff}
+.sys h2{margin:0;font-size:25px;line-height:1.35}.hero .sys header p{margin:0;font-size:15px;color:#5a5a60}
+.sys-t header i{background:linear-gradient(135deg,#1E88E5,#0052C4)}.sys-l header i{background:linear-gradient(135deg,#B06BF0,#5856D6)}
+.sys-t h2{color:#0052C4}.sys-l h2{color:#5B3FC4}
+.sys a{text-decoration:none;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;font-family:var(--ui);transition:transform .25s var(--ease)}
+.sys a:hover{transform:translateY(-3px)}.sys a:active{transform:scale(.98)}.sys a:focus-visible,.roles button:focus-visible{outline:3px solid #0052C4;outline-offset:3px}
+.sys .go{flex:1;min-height:186px;padding:22px;color:#fff;background:linear-gradient(135deg,#1E88E5,#0052C4);box-shadow:0 12px 28px #0052C433}
+.sys .go .ic{width:54px;height:54px;stroke:#fff;stroke-width:1.8}.sys .go b{font-size:30px;line-height:1.4}.sys .go small{font-size:15px}
+.sys .go2{min-height:76px;padding:12px 18px;background:#0068DB14;color:#0052C4}.sys .go2 b{font-size:18px}.sys .go2 small{font-size:14px;color:#3f5d86}
+.sys .roles{margin:0;gap:12px;grid-template-columns:1fr;flex:1}
+.sys .roles button{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:14px;row-gap:0;text-align:left;padding:14px 16px;border-radius:22px;box-shadow:none}
+.sys .roles button .ic{grid-row:span 2;margin:0;width:26px;height:26px;padding:10px}.sys .roles button>b,.sys .roles button>small{grid-column:2}
+.sys .roles button.k3{color:#3a1d00}.sys .roles button.k3 small{color:#4a2800}.sys .roles button.k3 .ic{stroke:#3a1d00}
+.sys .roles button.k2{background:linear-gradient(135deg,#2FB257,#15803A)}.sys .roles button.k4{background:linear-gradient(135deg,#A95FE8,#5856D6)}
+@media(max-width:820px){.systems{grid-template-columns:1fr;gap:18px;margin-top:22px}.sys{padding:18px;border-radius:26px}.hero:has(.systems){padding:calc(24px + env(safe-area-inset-top)) 16px 10px}.hero:has(.systems)>img{height:76px;border-radius:20px}.sys .go{min-height:168px}}
+@media(prefers-reduced-motion:reduce){.sys a,.sys .roles button{transition:none;transform:none!important}}
