@@ -25,19 +25,7 @@ async function show(v) {
   catch (e) { if (e.status === 401) { role = null; return start(); } if (view === v) $('#v').innerHTML = `<p class="err">${esc(e.message)}</p><button class="btn" onclick="show('${v}')">ลองใหม่</button>`; }
 }
 
-/* ---------- รวมข้อมูล 1 วัน ---------- */
-// สถานะเรียงตามความสำคัญ: ลงเวลา > ไปราชการ > ลา > ยังไม่ลงเวลา
-function rowsOf(d) {
-  const att = new Map(D.att.filter(a => a.day === d).map(a => [a.teacher_id, a]));
-  return D.teachers.filter(t => t.active || att.has(t.id)).map(t => {
-    const a = att.get(t.id) || {}, l = D.leaves.find(x => x.id === t.id && x.a <= d && x.b >= d);
-    const came = !!(a.in_t || a.out_t), kind = came ? 'come' : a.trip ? 'trip' : l && l.s === 'ok' ? 'leave' : 'none';
-    return { t, a, l, came, kind, away: a.in_zone === 'out' || a.out_zone === 'out' };
-  });
-}
-const leaveName = l => /ป่วย/.test(l.type) ? 'ลาป่วย' : /กิจ/.test(l.type) ? 'ลากิจ' : 'ลา' + l.type.replace(/^ลา/, '');
 const status = r => [r.came && r.a.late ? `<span class="pill late">สาย ${r.a.late} นาที</span>` : r.came && !r.away ? '<span class="pill ok">ปกติ</span>' : '', r.away ? '<span class="pill trip">นอกโรงเรียน</span>' : '', r.a.trip ? `<span class="pill trip">ไปราชการ</span>` : '', r.l ? `<span class="pill leave">${esc(leaveName(r.l))}${r.l.s === 'wait' ? ' (รออนุญาต)' : ''}</span>` : '', r.kind === 'none' && !r.l ? '<span class="pill none">ยังไม่ลงเวลา</span>' : ''].join('');
-const count = (rs, f) => rs.filter(f).length;
 const leaveWarn = () => D.leaveOk ? '' : '<p class="err noprint">ดึงข้อมูลจากระบบลาไม่ได้ ข้อมูลการลาอาจไม่ครบ</p>';
 const monthEnd = m => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).toISOString().slice(0, 10);
 async function today() { if (!day) { const g = new Date(Date.now() + 7 * 3600e3).toISOString(); day = g.slice(0, 10); month = g.slice(0, 7); } }
@@ -107,12 +95,12 @@ const VIEWS = {
     $('#v').innerHTML = `<div class="card stack"><h2>ตำแหน่งโรงเรียน</h2><p>${s.lat == null ? '<span class="err">ยังไม่ได้ตั้ง ครูจะยังลงเวลาไม่ได้</span>' : `ตั้งแล้ว <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${s.lat},${s.lng}">ดูในแผนที่</a>`}</p><p class="sub">ไปยืนกลางโรงเรียน เปิดหน้านี้ในมือถือ แล้วกดปุ่ม หรือวางพิกัดจาก Google Maps</p>
     <button class="btn" id="here">ใช้ตำแหน่งที่ฉันยืนอยู่</button><div class="row"><div class="grow"><label for="s_pos">พิกัด (ละติจูด, ลองจิจูด)</label><input id="s_pos" value="${s.lat == null ? '' : s.lat + ', ' + s.lng}" inputmode="text"></div><button class="btn l" id="setpos" style="align-self:flex-end">บันทึกพิกัด</button></div><p class="err" role="alert"></p></div>
     <form class="card stack" id="sf"><h2>เวลาและระยะ</h2><div class="form">${i('lateAfter', 'มาหลังเวลานี้นับว่าสาย', 'type="time" required')}${i('outFrom', 'เริ่มลงเวลากลับได้', 'type="time" required')}${i('near', 'ระยะที่นับว่าอยู่ในโรงเรียน (เมตร)', 'type="number" min="30" max="5000" required')}${i('max', 'ระยะไกลสุดที่ลงเวลาได้ (เมตร)', 'type="number" min="50" max="50000" required')}</div>
-    <h2>เล่มลงเวลา</h2><div class="form">${i('school', 'ชื่อโรงเรียน')}${i('area', 'สังกัด')}${i('director', 'ชื่อผู้อำนวยการ')}${i('checker', 'ชื่อผู้ตรวจสอบ (เว้นว่างได้)')}<div><label for="s_sigMode">ช่องลายมือชื่อ</label><select id="s_sigMode"><option value="blank">เว้นว่างไว้เซ็นเอง</option><option value="auto" ${s.sigMode === 'auto' ? 'selected' : ''}>ใส่ลายเซ็นครูอัตโนมัติเมื่อลงเวลา</option></select></div></div><p class="err" role="alert"></p><button class="btn">บันทึก</button></form>
+    <h2>เล่มลงเวลา</h2><div class="form">${i('school', 'ชื่อโรงเรียน')}${i('area', 'สังกัด')}${i('director', 'ชื่อผู้อำนวยการ')}${i('checker', 'ชื่อผู้ตรวจสอบ (เว้นว่างได้)')}<div><label for="s_teacherBook">ครูเปิดดูเล่มได้</label><select id="s_teacherBook">${[['all', 'เห็นทั้งเล่ม (ไม่บอกประเภทการลา)'], ['own', 'เห็นเฉพาะของตัวเอง'], ['off', 'ปิด']].map(o => `<option value="${o[0]}" ${s.teacherBook === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div><div><label for="s_sigMode">ช่องลายมือชื่อ</label><select id="s_sigMode"><option value="blank">เว้นว่างไว้เซ็นเอง</option><option value="auto" ${s.sigMode === 'auto' ? 'selected' : ''}>ใส่ลายเซ็นครูอัตโนมัติเมื่อลงเวลา</option></select></div></div><p class="err" role="alert"></p><button class="btn">บันทึก</button></form>
     <form class="card stack" id="pf"><h2>รหัสเข้าใช้</h2><p class="sub">${r.hasDirector ? 'ตั้งรหัสของ ผอ. แล้ว' : 'ยังไม่ได้ตั้งรหัสของ ผอ. ถ้าไม่ตั้ง จะไม่มีใครกดรับรองได้'}</p><div class="form"><div><label for="pr">รหัสของ</label><select id="pr"><option value="director">ผู้อำนวยการ</option><option value="admin">แอดมิน / ธุรการ</option></select></div><div><label for="pp">รหัสใหม่ (อย่างน้อย 6 ตัว)</label><input id="pp" type="password" minlength="6" autocomplete="new-password" required></div></div><p class="err" role="alert"></p><button class="btn">ตั้งรหัส</button></form>`;
     const setPos = async p => { await api('settings', p); toast('บันทึกตำแหน่งแล้ว'); show('settings'); };
     $('#here').onclick = e => busy(e.target, async () => { const p = await locate(); if (p.acc > 100) throw new Error(`ตำแหน่งยังไม่แม่นพอ (คลาดเคลื่อน ${Math.round(p.acc)} เมตร) ออกไปที่โล่งแล้วกดใหม่`); await setPos({ lat: p.lat, lng: p.lng }); });
     $('#setpos').onclick = e => busy(e.target, async () => { const m = $('#s_pos').value.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/); if (!m) throw new Error('พิกัดไม่ถูกต้อง ตัวอย่าง 17.9512, 98.6847'); await setPos({ lat: +m[1], lng: +m[2] }); });
-    $('#sf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('settings', Object.fromEntries(['lateAfter', 'outFrom', 'near', 'max', 'school', 'area', 'director', 'checker', 'sigMode'].map(k => [k, $('#s_' + k).value]))); toast('บันทึกแล้ว'); }); };
+    $('#sf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('settings', Object.fromEntries(['lateAfter', 'outFrom', 'near', 'max', 'school', 'area', 'director', 'checker', 'sigMode', 'teacherBook'].map(k => [k, $('#s_' + k).value]))); toast('บันทึกแล้ว'); }); };
     $('#pf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await api('pin', { role: $('#pr').value, pin: $('#pp').value }); toast('ตั้งรหัสแล้ว'); show('settings'); }); };
   },
 

@@ -11,6 +11,7 @@ const DEFAULTS = {
   max: 7000,        // เมตร: ไกลกว่านี้ลงเวลาไม่ได้
   lateAfter: '08:30',
   outFrom: '16:30',
+  teacherBook: 'all', // ครูดูเล่ม: all = ทั้งเล่ม, own = เฉพาะของตัวเอง, off = ปิด
   sigMode: 'auto',  // blank = พิมพ์แล้วเซ็นเอง, auto = ใส่ลายเซ็นของครูเมื่อลงเวลา
 };
 const TABLES = [
@@ -146,7 +147,7 @@ const norm = s => text(s, 120).replace(/\s+/g, ' ');
 
 /* ---------- คำสั่ง ---------- */
 const pub = run => ({ run }), dev = run => ({ run, device: true }), staff = run => ({ run, role: 'any' }), admin = run => ({ run, role: 'admin' }), director = run => ({ run, role: 'director' });
-const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, placed: S.lat != null });
+const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, placed: S.lat != null });
 
 const ROUTES = {
   /* ===== ครู ===== */
@@ -208,6 +209,20 @@ const ROUTES = {
     const wait = await one(c.db, "SELECT COUNT(*) n FROM time_requests WHERE teacher_id=? AND status='wait'", c.me.id);
     if (wait.n >= 20) throw new Err('มีเรื่องรอรับรองมากเกินไป');
     await run(c.db, 'INSERT INTO time_requests(teacher_id,type,day,day2,in_t,out_t,reason,created) VALUES(?,?,?,?,?,?,?,?)', c.me.id, type, day, day2, type === 'forgot' ? i : null, type === 'forgot' ? o : null, reason, Date.now());
+  }),
+  // เล่มสำหรับครู: ของคนอื่นส่งเฉพาะชื่อ เวลา สาย ไปราชการ ลา • ไม่ส่งลายเซ็น ประเภทการลา หมายเหตุ หรือป้ายนอกโรงเรียนของคนอื่น
+  'GET book': dev(async c => {
+    const { S, me } = c, d = c.q.get('d'), own = S.teacherBook === 'own';
+    if (S.teacherBook === 'off') throw new Err('แอดมินปิดการดูเล่มไว้', 403);
+    if (!isDay(d) || d > now().day) throw new Err('วันที่ไม่ถูกต้อง');
+    const [ts, at, lv] = await Promise.all([all(c.db, 'SELECT id,name,active FROM time_teachers ORDER BY ord,id'), all(c.db, 'SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,trip,note FROM time_att WHERE day=?', d), leaves(c, d, d)]);
+    const mine = id => id === me.id, ids = new Map(ts.map(t => [norm(t.name), t.id])), teachers = ts.filter(t => !own || mine(t.id));
+    if (S.sigMode === 'auto') { await fillSigs(c, [me]); const t = teachers.find(t => mine(t.id)); if (t) t.sig = me.sig; }
+    return {
+      view: true, own, leaveOk: lv.ok, teachers, s: { school: S.school, director: S.director, checker: S.checker, sigMode: S.sigMode },
+      att: at.filter(a => !own || mine(a.teacher_id)).map(a => mine(a.teacher_id) ? a : { teacher_id: a.teacher_id, day: a.day, in_t: a.in_t, out_t: a.out_t, late: a.late, trip: a.trip ? 1 : null }),
+      leaves: lv.list.filter(l => l.s === 'ok' && ids.has(l.n) && (!own || mine(ids.get(l.n)))).map(l => ({ id: ids.get(l.n), type: mine(ids.get(l.n)) ? l.type : '', a: l.a, b: l.b, s: l.s }))
+    };
   }),
   'POST sig': dev(async c => {
     const s = c.body.sig;
@@ -335,6 +350,7 @@ const ROUTES = {
     for (const [k, lo, hi] of [['near', 30, 5000], ['max', 50, 50000]]) if (k in b) { const n = Math.round(+b[k]); if (!(n >= lo && n <= hi)) throw new Err('ระยะไม่ถูกต้อง'); s[k] = n; }
     if (s.max < s.near) throw new Err('ระยะไกลสุดต้องไม่น้อยกว่าระยะในโรงเรียน');
     if ('lat' in b) { const la = b.lat, ln = b.lng; if (!Number.isFinite(la) || !Number.isFinite(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180) throw new Err('ตำแหน่งไม่ถูกต้อง'); s.lat = la; s.lng = ln; }
+    if ('teacherBook' in b) s.teacherBook = ['all', 'own', 'off'].includes(b.teacherBook) ? b.teacherBook : 'off';
     if ('sigMode' in b) s.sigMode = b.sigMode === 'auto' ? 'auto' : 'blank';
     await kvSet(c.db, 'main', s); await audit(c, 'แก้ตั้งค่า', Object.keys(b).join(', '));
   }),

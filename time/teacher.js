@@ -1,3 +1,4 @@
+let D = null, bday = '', bTick = 0, bUrls = [];
 let M = null, tab = 'home', skew = 0;
 const IN = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-5M3 12h12M11 8l4 4-4 4"/></svg>';
 const HOME = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg>';
@@ -44,7 +45,8 @@ function render() {
   const hist = `<h1>เวลาของฉัน</h1>${s.sigMode === 'auto' ? `<div class="card row"><span class="grow">${M.hasSig ? 'มีลายเซ็นสำหรับใส่ในเล่มแล้ว' : 'ยังไม่มีลายเซ็นสำหรับพิมพ์ลงเล่ม'}</span><button class="btn s l" onclick="sigPad()">${M.hasSig ? 'เซ็นใหม่' : 'เพิ่มลายเซ็น'}</button></div>` : ''}
   <div class="card">${M.hist.map(h => `<div class="li"><span>${shortDate(h.day)}</span><span class="grow">${h.in_t || h.out_t ? `${h.in_t || '–'} ถึง ${h.out_t || '–'}` : ''}</span>${tags(h)}</div>`).join('') || '<p class="sub">ยังไม่มีข้อมูล</p>'}</div>
   ${M.reqs.length ? `<h2>เรื่องที่แจ้งไว้</h2><div class="card">${M.reqs.map(r => `<div class="li"><span>${shortDate(r.day)}</span><span class="grow">${r.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'}</span><span class="pill ${{ wait: 'late', ok: 'ok', no: 'none' }[r.status]}">${{ wait: 'รอรับรอง', ok: 'รับรองแล้ว', no: 'ไม่รับรอง' }[r.status]}</span></div>`).join('')}</div>` : ''}`;
-  $('#app').innerHTML = `<main class="stack">${head(M.name)}${tab === 'home' ? home : hist}</main><nav class="tabs" aria-label="เมนูหลัก">${[['home', 'ลงเวลา'], ['hist', 'เวลาของฉัน']].map(x => `<button aria-pressed="${tab === x[0]}" onclick="tab='${x[0]}';render()">${x[1]}</button>`).join('')}</nav>`;
+  $('#app').innerHTML = `<main class="stack">${head(M.name)}${tab === 'home' ? home : tab === 'book' ? bookHtml(c.slice(0, 10)) : hist}</main><nav class="tabs" aria-label="เมนูหลัก">${[['home', 'ลงเวลา'], ['hist', 'เวลาของฉัน'], ...(s.teacherBook === 'off' ? [] : [['book', 'เล่ม']])].map(x => `<button aria-pressed="${tab === x[0]}" onclick="tab='${x[0]}';render()">${x[1]}</button>`).join('')}</nav>`;
+  if (tab === 'book') openBook();
 }
 const tags = h => h.trip ? '<span class="pill trip">ไปราชการ</span>' : h.late ? '<span class="pill late">สาย</span>' : h.in_zone === 'out' || h.out_zone === 'out' ? '<span class="pill trip">นอกโรงเรียน</span>' : '<span class="pill ok">ปกติ</span>';
 
@@ -55,6 +57,24 @@ async function punch(kind, btn) {
   catch (e) { if ($('#dlg').open) closeSheet(); if (e.status === 401) return load(); btn.disabled = false; b.textContent = old; const m = $('#msg'); if (m) m.textContent = e.message; }
 }
 function askOut() { sheet(`<div class="stack"><h2>กลับบ้านแล้วใช่ไหม</h2><p>ระบบจะบันทึกเวลากลับตอนนี้</p><button class="btn" onclick="punch('out',this)">ใช่ ลงเวลากลับ</button><button class="btn l" onclick="closeSheet()">ยังไม่กลับ</button></div>`); }
+
+/* ---------- ดูเล่มลงเวลา (ดูอย่างเดียว) ---------- */
+function bookHtml(t) {
+  bday = bday || t;
+  return `<h1>เล่มลงเวลา</h1><div class="row" style="flex-wrap:nowrap"><button class="btn l" onclick="moveBook(-1)">ก่อน</button><input type="date" aria-label="เลือกวันที่" value="${bday}" max="${t}" onchange="if(this.value){bday=this.value;render()}" style="min-width:0"><button class="btn l" onclick="moveBook(1)" ${bday >= t ? 'disabled' : ''}>ถัดไป</button></div>
+  <p style="text-align:center">${longDate(bday)}</p><p class="sub" id="bmsg" role="status" style="text-align:center">กำลังเปิดเล่ม...</p><div id="bpages" class="stack"></div>`;
+}
+function moveBook(n) { bday = new Date(Date.parse(bday) + n * 864e5).toISOString().slice(0, 10); render(); }
+async function openBook() {
+  const k = ++bTick, off = () => k !== bTick || !$('#bpages');
+  try {
+    const r = await api('book?d=' + bday); if (off()) return; D = r;
+    const pages = await makeBook(D, [bday], null, off); if (!pages) return;
+    bUrls.forEach(u => URL.revokeObjectURL(u)); bUrls = pages.map(p => URL.createObjectURL(p.blob));
+    $('#bpages').innerHTML = bUrls.map((u, i) => `<a href="${u}" target="_blank" aria-label="เปิดหน้า ${i + 1} ขนาดเต็ม"><img class="page" src="${u}" alt="${esc(pages[i].title)}"></a>`).join('');
+    $('#bmsg').textContent = r.leaveOk ? 'แตะที่หน้าเพื่อขยาย' : 'ดึงข้อมูลการลาไม่ได้ ข้อมูลอาจไม่ครบ';
+  } catch (e) { if (!off()) { $('#bmsg').textContent = e.message; $('#bmsg').className = 'err'; } }
+}
 
 /* ---------- ไปราชการ / ลืมลงเวลา / ลา ---------- */
 function other() {

@@ -1,5 +1,19 @@
 // วาดเล่มลงเวลา A4 เป็นภาพ 200 dpi: ตัวอย่างบนเว็บ งานพิมพ์ และ PDF ใช้ภาพชุดเดียวกัน จึงตรงกันทุกเครื่อง
 // หน่วยพิกัดเป็นมิลลิเมตร ขนาดตัวอักษรเป็น pt
+
+/* ---------- รวมข้อมูล 1 วัน ---------- */
+// สถานะเรียงตามความสำคัญ: ลงเวลา > ไปราชการ > ลา > ยังไม่ลงเวลา
+function rowsOf(d) {
+  const att = new Map(D.att.filter(a => a.day === d).map(a => [a.teacher_id, a]));
+  return D.teachers.filter(t => t.active || att.has(t.id)).map(t => {
+    const a = att.get(t.id) || {}, l = D.leaves.find(x => x.id === t.id && x.a <= d && x.b >= d);
+    const came = !!(a.in_t || a.out_t), kind = came ? 'come' : a.trip ? 'trip' : l && l.s === 'ok' ? 'leave' : 'none';
+    return { t, a, l, came, kind, away: a.in_zone === 'out' || a.out_zone === 'out' };
+  });
+}
+const leaveName = l => /ป่วย/.test(l.type) ? 'ลาป่วย' : /กิจ/.test(l.type) ? 'ลากิจ' : 'ลา' + l.type.replace(/^ลา/, '');
+const count = (rs, f) => rs.filter(f).length;
+
 const BK = { W: 210, H: 297, K: 200 / 25.4, F: '"TH Sarabun New", Sarabun, sans-serif' };
 const bkImg = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
 
@@ -45,8 +59,9 @@ async function drawDay(p, D, d, rs, n, pages, logo, sigs) {
     else { const q = Math.ceil(note.length / 2); p.text(note.slice(0, q).join(', '), mid(6), t + 4, 10.5, { align: 'center', max: 23 }); p.text(note.slice(q).join(', '), mid(6), t + 7.7, 10.5, { align: 'center', max: 23 }); }
   }
   const come = count(rs, r => r.came), trip = count(rs, r => r.kind === 'trip'), lv = t => count(rs, r => r.kind === 'leave' && leaveName(r.l) === t), sick = lv('ลาป่วย'), biz = lv('ลากิจ');
-  p.text('สรุป', L, 237, 16, { bold: 1 });
-  [['ทั้งหมด', rs.length], ['มา', come], ['สาย', count(rs, r => r.a.late)], ['ไปราชการ', trip], ['ลาป่วย', sick], ['ลากิจ', biz], ['อื่น ๆ', rs.length - come - trip - sick - biz]].forEach((q, i) => p.fill([q[0], [q[1], 10], 'คน'], [L, 68, 113, 158][(i + 1) % 4], i < 3 ? 237 : 245, 16));
+  if (!D.own) p.text('สรุป', L, 237, 16, { bold: 1 });
+  const sum = D.view ? [['ลา', count(rs, r => r.kind === 'leave')], ['อื่น ๆ', count(rs, r => r.kind === 'none')]] : [['ลาป่วย', sick], ['ลากิจ', biz], ['อื่น ๆ', rs.length - come - trip - sick - biz]];   // หน้าครูไม่แยกประเภทการลา
+  if (!D.own) [['ทั้งหมด', rs.length], ['มา', come], ['สาย', count(rs, r => r.a.late)], ['ไปราชการ', trip], ...sum].forEach((q, i) => p.fill([q[0], [q[1], 10], 'คน'], [L, 68, 113, 158][(i + 1) % 4], i < 3 ? 237 : 245, 16));
   [[S.checker, 'ผู้ตรวจสอบการลงเวลา', 64], [S.director, 'ผู้อำนวยการ' + S.school, 154]].forEach(([nm, pos, c]) => {
     const s = ['ลงชื่อ', ['', 50]]; p.fill(s, c - p.fillWidth(s, 16) / 2, 263, 16);
     if (nm) p.text(`(${nm})`, c, 271, 16, { align: 'center', max: 84 }); else { const e = ['(', ['', 48], ')']; p.fill(e, c - p.fillWidth(e, 16, .3) / 2, 271, 16, .3); }
