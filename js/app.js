@@ -22,6 +22,7 @@ briefcase:'<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 
 building:'<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
 shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
 eraser:'<path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21zM22 21H7M5 11l9 9"/>'};
+const svgClock='<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>';
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24">${IC[n]}</svg>`;
 const uid=()=>Math.random().toString(36).slice(2,9);
 const today=()=>new Date().toISOString().slice(0,10);
@@ -50,7 +51,9 @@ function navFor(){const n=[];
 const pendingN=()=>role=='ผู้อำนวยการ'?L.filter(l=>l.checked&&!l.decided).length:L.filter(l=>!l.checked).length;
 function render(){
  const a=$('#app');
- if(!role){a.innerHTML=`<div class="hero"><img src="assets/logo.png"><h1>ระบบลาออนไลน์</h1><p>${S.school} · ${S.area}</p><div class="roles">${[['ครู','user','เขียนใบลา เซ็นชื่อ ติดตามสถานะ','k2'],['ธุรการ','briefcase','ตรวจสอบสถิติ จัดการเอกสาร','k3'],['ผู้อำนวยการ','building','พิจารณาและอนุญาตใบลา','k4']].map(r=>`<button class="${r[3]}" onclick="login('${r[0]}')">${ic(r[1])}<b>${r[0]}</b><small>${r[2]}</small></button>`).join('')}</div></div><div class="foot">${CREDIT}</div>`;return}
+ if(!role){a.innerHTML=`<div class="hero"><img src="assets/logo.png"><h1>งานบุคลากร</h1><p>${S.school} · ${S.area}</p><div class="systems">
+<section class="sys sys-t" aria-labelledby="st"><header><i>${svgClock}</i><div><h2 id="st">ระบบลงเวลา</h2><p>ลงเวลามา–กลับ และเล่มลงเวลา</p></div></header><a class="go" href="/time/">${svgClock}<b>ลงเวลาวันนี้</b><small>สำหรับครู แตะเพื่อลงเวลามาหรือกลับ</small></a><a class="go2" href="/time/admin"><b>จัดการและพิมพ์เล่ม</b><small>แอดมิน / ธุรการ / ผู้อำนวยการ</small></a></section>
+<section class="sys sys-l" aria-labelledby="sl"><header><i>${ic('file')}</i><div><h2 id="sl">ระบบลา</h2><p>เขียนใบลา ตรวจสอบ และอนุญาต</p></div></header><div class="roles">${[['ครู','user','เขียนใบลา เซ็นชื่อ ติดตามสถานะ','k2'],['ธุรการ','briefcase','ตรวจสอบสถิติ จัดการเอกสาร','k3'],['ผู้อำนวยการ','building','พิจารณาและอนุญาตใบลา','k4']].map(r=>`<button class="${r[3]}" onclick="login('${r[0]}')">${ic(r[1])}<b>${r[0]}</b><small>${r[2]}</small></button>`).join('')}</div></section></div></div><div class="foot">${CREDIT}</div>`;return}
  const nav=navFor(),cur=nav.find(n=>n[0]==view)||nav[0];view=cur[0];
  a.innerHTML=`<div class="shell"><aside class="side"><div class="brand"><img src="assets/logo.png"><div><b>ระบบลาออนไลน์</b><small>${S.school}</small></div></div>
  <nav>${nav.map(n=>`<button class="ni ${view==n[0]?'on':''}" onclick="go('${n[0]}')"><i class="${n[3]}">${ic(n[2])}</i>${n[1]}${n[0]=='inbox'&&pendingN()?`<em>${pendingN()}</em>`:''}</button>`).join('')}</nav>
