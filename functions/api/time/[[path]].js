@@ -238,6 +238,17 @@ const ROUTES = {
     await run(c.db, 'UPDATE time_devices SET last=? WHERE id=?', Date.now(), me.dev);
     return { ok: true, zone };
   }),
+  // ครูบอกเวลากลับจริงของวันที่ระบบปิดให้ • ครูยืนยันเอง เล่มจึงใส่เวลานั้นพร้อมลายเซ็นครู และเก็บในประวัติว่ายืนยันทีหลัง
+  'POST confirmout': dev(async c => {
+    const { day, out_t: o } = c.body, t = now(); if (!isDay(day) || !isTime(o)) throw new Err('กรุณาใส่เวลากลับ');
+    if (day === t.day && o > t.time) throw new Err('ใส่เวลาที่ยังมาไม่ถึงไม่ได้');
+    const a = await one(c.db, `SELECT in_t,au FROM ${ATT} WHERE teacher_id=? AND day=?`, c.me.id, day);
+    if (!a || !a.au) throw new Err('วันนี้ยืนยันเวลากลับไม่ได้หรือยืนยันไปแล้ว');
+    if (o <= a.in_t) throw new Err(`เวลากลับต้องหลังเวลามา ${a.in_t} น.`);
+    const r = await run(c.db, "UPDATE time_att SET out_t=?, out_zone='skip', out_dev=? WHERE teacher_id=? AND day=? AND out_t IS NULL", o, c.me.dev, c.me.id, day); if (!r.meta.changes) throw new Err('ยืนยันไปแล้ว');
+    await run(c.db, 'INSERT INTO time_after(day,ts) SELECT day,?2 FROM time_signs WHERE day=?1 ON CONFLICT(day) DO UPDATE SET ts=?2', day, Date.now());
+    await audit(c, 'ครูยืนยันเวลากลับ', `${c.me.name} • ${day} • ${o} (ลืมกดออก ระบบปิดให้ ${a.au})`);
+  }),
   'POST request': dev(async c => {
     const b = c.body, t = now(), type = b.type === 'trip' ? 'trip' : b.type === 'forgot' ? 'forgot' : null;
     const day = b.day, day2 = type === 'trip' ? (b.day2 || b.day) : b.day, reason = text(b.reason);

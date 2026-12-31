@@ -39,6 +39,7 @@ function render() {
   else box = `<button class="punch" id="pin" onclick="pressIn(this)">${IN}<b>ลงเวลามา</b><span>แตะครั้งเดียว เสร็จเลย</span></button>`;
   const wait = M.reqs.find(r => r.type === 'forgot' && r.status === 'wait' && r.in_t && r.day === c.slice(0, 10));
   const home = `<div class="clock"><p>${longDate(c.slice(0, 10))}</p><b id="clk">${time}</b></div>${box}
+  ${M.hist.some(h => h.au) ? `<div class="card row"><span class="grow"><b class="late">ลืมกดออก ${shortDate(M.hist.find(h => h.au).day)}</b><br><span class="sub">ระบบลงเวลาออกให้ ${M.hist.find(h => h.au).au} น. แตะเพื่อยืนยันเวลาจริงและใส่ลายเซ็น</span></span><button class="btn s" onclick="askClosed()">ยืนยัน</button></div>` : ''}
   ${M.owed.length ? `<div class="card row"><span class="grow"><b class="late">ค้างลงเวลา ${M.owed.length} วัน</b><br><span class="sub">${M.owed.slice(0, 3).map(o => shortDate(o.day)).join(', ')}${M.owed.length > 3 ? ' และอื่น ๆ' : ''}</span></span><button class="btn s" onclick="fixOwed()">ช่วยจัดการ</button></div>` : ''}
   <p class="err" id="msg" role="alert" style="text-align:center"></p>
   <div class="two">${[['เวลามา', t.in_t, t.in_zone, t.late], ['เวลากลับ', t.out_t, t.out_zone]].map(x => `<div class="card time"><span class="sub">${x[0]}</span><b>${x[1] ? x[1] + '<small> น.</small>' : '–'}</b>${x[1] ? `<span class="pill ${x[3] ? 'late' : 'ok'}">${x[3] && wait ? `รอรับรอง ${wait.in_t} น.` : x[3] ? `สาย ${x[3]} นาที` : x[2] === 'out' ? '' : 'เรียบร้อย'}</span>${x[2] === 'out' ? '<span class="pill trip" style="margin:0">นอกโรงเรียน</span>' : ''}` : ''}</div>`).join('')}</div>
@@ -73,8 +74,18 @@ function forgotIn() {
 async function punch(kind, btn) {
   const msg = $('#msg'), b = btn.querySelector('b') || btn, old = b.textContent; if (msg) msg.textContent = '';
   btn.disabled = true; b.textContent = M.needGps ? 'กำลังเช็คตำแหน่ง...' : 'กำลังบันทึก...';
-  try { const p = M.needGps ? await locate() : {}; await api('punch', { kind, ...p }); if ($('#dlg').open) closeSheet(); await load(); toast(kind === 'in' ? 'ลงเวลามาแล้ว' : 'ลงเวลากลับแล้ว'); }
+  try { const p = M.needGps ? await locate() : {}; await api('punch', { kind, ...p }); if ($('#dlg').open) closeSheet(); await load(); toast(kind === 'in' ? 'ลงเวลามาแล้ว' : 'ลงเวลากลับแล้ว'); if (kind === 'in') askClosed(); }
   catch (e) { if ($('#dlg').open) closeSheet(); if (e.status === 401) return load(); btn.disabled = false; b.textContent = old; const m = $('#msg'); if (m) m.textContent = e.message; }
+}
+// วันที่ลืมกดออก: ถามเวลากลับจริงทีละวัน
+function askClosed() {
+  const h = M.hist.find(x => x.au); if (!h) return;
+  const c = ['16:30', '17:00', '17:30', '18:00'].filter(x => x > h.in_t);
+  sheet(`<form class="stack" id="cf"><h2>${longDate(h.day)}<br>กลับกี่โมง</h2><p>วันนั้นลืมกดออก ระบบลงเวลาออกให้ ${h.au} น. ไว้ก่อน เลือกเวลาที่กลับจริง แล้วลายเซ็นของคุณจะเข้าเล่ม</p><div class="chips">${c.map(x => `<button type="button" onclick="$('#ct').value='${x}';$$('.chips button').forEach(b=>b.setAttribute('aria-pressed',b===this))" aria-pressed="false">${x}</button>`).join('')}</div>
+  <div><label for="ct">หรือใส่เวลาเอง</label><input type="time" id="ct" required></div><p class="err" role="alert"></p><button class="btn g">ยืนยันเวลานี้</button><button type="button" class="btn l" onclick="closeSheet()">ไว้ทีหลัง</button></form>`);
+  $('#cf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
+    await api('confirmout', { day: h.day, out_t: $('#ct').value }); await load(); closeSheet(); toast(M.hasSig ? 'ยืนยันแล้ว ลายเซ็นเข้าเล่มแล้ว' : 'ยืนยันแล้ว กรุณาเพิ่มลายเซ็นด้วย'); askClosed();
+  }); };
 }
 function askOut() { sheet(`<div class="stack"><h2>กลับบ้านแล้วใช่ไหม</h2><p>ระบบจะบันทึกเวลากลับตอนนี้</p><button class="btn" onclick="punch('out',this)">ใช่ ลงเวลากลับ</button><button class="btn l" onclick="closeSheet()">ยังไม่กลับ</button></div>`); }
 
