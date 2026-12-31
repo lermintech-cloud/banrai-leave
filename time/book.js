@@ -53,7 +53,7 @@ async function drawDay(p, D, d, rs, n, pages, logo, sigs) {
     const k = n * 20 + i, r = rs[k], t = y0 + (i + 1) * h, y = t + 6.1, mid = j => (X[j] + X[j + 1]) / 2;
     p.text(String(k + 1), mid(0), y, 14.5, { align: 'center' }); if (!r) continue;
     p.text(r.t.name, X[1] + 1.5, y, 14.5, { max: 50 });
-    [[2, 'in_t'], [4, 'out_t']].forEach(([j, f]) => { if (!r.a[f]) return; p.text(r.a[f], mid(j), y, 14.5, { align: 'center' }); if (S.sigMode === 'auto') p.img(sigs.get(r.t.id), X[j + 1] + 1, t + .6, 26, h - 1.2); });
+    [[2, 'in_t'], [4, 'out_t']].forEach(([j, f]) => { if (!r.a[f]) return; p.text(r.a[f] + ' น.', mid(j), y, 14.5, { align: 'center', max: 17 }); if (S.sigMode === 'auto') p.img(sigs.get(r.t.id), X[j + 1] + 1, t + .6, 26, h - 1.2); });
     if (r.a.co && !r.a.out_t) p.text('ผอ. รับรอง', mid(5), y - .2, 12, { align: 'center' });
     const note = [r.a.trip ? 'ไปราชการ' : '', r.l && r.l.s === 'ok' ? leaveName(r.l) : '', r.a.note].filter(Boolean);   // สาย นอกโรงเรียน และการรับรอง ดูได้ในหน้าผู้ดูแล ไม่พิมพ์ในช่องหมายเหตุ
     if (p.width(note.join(', '), 12) <= 23 || note.length < 2) p.text(note.join(', '), mid(6), y - .2, 12, { align: 'center', max: 23 });

@@ -41,7 +41,8 @@ input:not([type=radio]),select,textarea{width:100%;min-height:48px;border:1px so
 .punch.out{background:var(--g3);color:#3a1d00}.punch.wait{background:#fff;color:var(--green);box-shadow:var(--shadow)}
 button.punch:active{transform:scale(.98)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.time b{display:block;font-size:28px;font-variant-numeric:tabular-nums;line-height:1.3}
+.time b small{font-size:17px}
+.time b{display:block;white-space:nowrap;font-size:28px;font-variant-numeric:tabular-nums;line-height:1.3}
 .page{width:100%;height:auto;aspect-ratio:210/297;background:#fff;box-shadow:0 4px 24px #0002;border-radius:4px;display:block}
 .tabs{position:sticky;bottom:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;padding:8px 20px calc(10px + env(safe-area-inset-bottom));background:#fffffff2;border-top:1px solid var(--sep)}
 .tabs button{min-height:50px;border:0;border-radius:14px;background:none;font-weight:600;color:var(--label2)}
