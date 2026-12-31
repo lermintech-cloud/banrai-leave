@@ -165,11 +165,12 @@ const norm = s => text(s, 120).replace(/\s+/g, ' ');
 /* ---------- คำสั่ง ---------- */
 const pub = run => ({ run }), dev = run => ({ run, device: true }), staff = run => ({ run, role: 'any' }), admin = run => ({ run, role: 'admin' }), director = run => ({ run, role: 'director' });
 // เวลาที่กดจริงไม่ถูกแก้ • cl = ผอ. รับรองว่ามาก่อนเวลา (ไม่นับสาย) • co = ผอ. รับรองว่าอยู่ถึงเวลาเลิกงาน (ไม่ได้กดออก)
-const ATT = `(SELECT a.teacher_id, a.day, a.in_t, a.out_t, a.in_zone, a.out_zone, CASE WHEN c.late=1 THEN 0 ELSE a.late END late, CASE WHEN a.late>0 THEN c.late END cl, CASE WHEN a.out_t IS NULL THEN c.noout END co, a.trip, a.note FROM time_att a LEFT JOIN time_cert c ON c.teacher_id=a.teacher_id AND c.day=a.day)`;
-// รายการที่รอ ผอ. รับรอง: กดเข้าช้า (ไม่รวมคนที่ส่งเรื่องลืมกดไว้แล้ว) และวันที่ผ่านมาแล้วแต่ไม่มีเวลากลับ
+// au = ลืมกดออก ระบบปิดวันให้ตอน 18:00 • คำนวณตอนอ่าน ไม่เขียนลงช่องเวลากลับ และเล่มแสดงว่า "ระบบปิดให้" แทนลายเซ็น • ครูกดออกเองหลังจากนั้นหรือแจ้งเวลาจริงได้ เวลาจริงจะแทนที่
+const AUTO_OUT = '18:00';
+const ATT = `(SELECT a.teacher_id, a.day, a.in_t, a.out_t, a.in_zone, a.out_zone, CASE WHEN c.late=1 THEN 0 ELSE a.late END late, CASE WHEN a.late>0 THEN c.late END cl, CASE WHEN a.out_t IS NULL THEN c.noout END co, CASE WHEN a.in_t IS NOT NULL AND a.out_t IS NULL AND a.trip IS NULL AND COALESCE(c.noout,0)=0 AND strftime('%Y-%m-%d %H:%M','now','+7 hours')>=a.day||' ${AUTO_OUT}' THEN '${AUTO_OUT}' END au, a.trip, a.note FROM time_att a LEFT JOIN time_cert c ON c.teacher_id=a.teacher_id AND c.day=a.day)`;
+// รายการที่รอ ผอ. รับรอง: กดเข้าช้า (ไม่รวมคนที่ส่งเรื่องลืมกดไว้แล้ว)
 const certList = c => all(c.db, `SELECT * FROM (
   SELECT x.teacher_id id, t.name, x.day, 'late' k, x.in_t, x.late FROM ${ATT} x JOIN time_teachers t ON t.id=x.teacher_id WHERE x.late>0 AND x.day<=?1 AND NOT EXISTS (SELECT 1 FROM time_requests r WHERE r.teacher_id=x.teacher_id AND r.day=x.day AND r.type='forgot' AND r.status='wait' AND r.in_t IS NOT NULL)
-  UNION ALL SELECT x.teacher_id, t.name, x.day, 'out', x.in_t, 0 FROM ${ATT} x JOIN time_teachers t ON t.id=x.teacher_id WHERE x.in_t IS NOT NULL AND x.out_t IS NULL AND x.trip IS NULL AND COALESCE(x.co,0)=0 AND x.day<?1 AND NOT EXISTS (SELECT 1 FROM time_requests r WHERE r.teacher_id=x.teacher_id AND r.day=x.day AND r.type='forgot' AND r.status='wait' AND r.out_t IS NOT NULL)
   ) ORDER BY day DESC, name LIMIT 600`, now().day);
 const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, gpsMode: S.gpsMode, placed: S.lat != null });
 
@@ -179,13 +180,13 @@ async function owed(c, me, today) {
   const from = [c.S.startDay, first?.d || today, new Date(Date.parse(today) - 60 * 864e5).toISOString().slice(0, 10)].sort().pop(); if (from >= today) return [];
   const [days, mine, rq, lv, ids] = await Promise.all([
     all(c.db, "SELECT day FROM time_att WHERE day>=? AND day<? AND in_t IS NOT NULL AND strftime('%w',day) NOT IN ('0','6') GROUP BY day HAVING COUNT(*)>=3 ORDER BY day DESC", from, today),
-    all(c.db, `SELECT day,in_t,out_t,co,trip FROM ${ATT} WHERE teacher_id=? AND day>=?`, me.id, from),
+    all(c.db, `SELECT day,in_t,out_t,co,au,trip FROM ${ATT} WHERE teacher_id=? AND day>=?`, me.id, from),
     all(c.db, "SELECT type,day,day2,in_t,out_t FROM time_requests WHERE teacher_id=? AND status='wait' AND day2>=?", me.id, from), leaves(c, from, today), nameIds(c, [me])]);
   return days.map(({ day }) => {
     const a = mine.find(x => x.day === day) || {}, q = rq.filter(r => r.day <= day && r.day2 >= day);
     if (a.trip || q.some(r => r.type === 'trip') || lv.list.some(l => ids.get(l.n) === me.id && l.a <= day && l.b >= day)) return null;
-    const i = !a.in_t && !q.some(r => r.in_t), o = !a.out_t && !a.co && !q.some(r => r.out_t);
-    return i || o ? { day, in: i, out: o, in_t: a.in_t || null, out_t: a.out_t || null } : null;
+    const i = !a.in_t && !q.some(r => r.in_t), o = !a.out_t && !a.co && !a.au && !q.some(r => r.out_t);
+    return i || o ? { day, in: i, out: o, in_t: a.in_t || null, out_t: a.out_t || null, au: a.au || null } : null;
   }).filter(Boolean);
 }
 
@@ -194,7 +195,7 @@ const ROUTES = {
   'GET me': pub(async c => {
     const me = await device(c), t = now();
     if (!me) return { bound: false, s: pubS(c.S) };
-    const hist = await all(c.db, `SELECT day,in_t,out_t,in_zone,out_zone,late,cl,co,trip FROM ${ATT} WHERE teacher_id=? ORDER BY day DESC LIMIT 30`, me.id);
+    const hist = await all(c.db, `SELECT day,in_t,out_t,in_zone,out_zone,late,cl,co,au,trip FROM ${ATT} WHERE teacher_id=? ORDER BY day DESC LIMIT 30`, me.id);
     const reqs = await all(c.db, 'SELECT id,type,day,day2,in_t,status FROM time_requests WHERE teacher_id=? ORDER BY id DESC LIMIT 5', me.id);
     if (c.S.sigMode === 'auto') await fillSigs(c, [me]);
     // ต่ออายุการจำเครื่องทุกครั้งที่ใช้งาน
@@ -259,14 +260,14 @@ const ROUTES = {
     const { S, me } = c, d = c.q.get('d'), own = S.teacherBook === 'own';
     if (S.teacherBook === 'off') throw new Err('แอดมินปิดการดูเล่มไว้', 403);
     if (!isDay(d) || d > now().day) throw new Err('วันที่ไม่ถูกต้อง');
-    const [ts, at, lv] = await Promise.all([all(c.db, 'SELECT id,name,active,sig,leave_id FROM time_teachers ORDER BY ord,id'), all(c.db, `SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,cl,co,trip,note FROM ${ATT} WHERE day=?`, d), leaves(c, d, d)]);
+    const [ts, at, lv] = await Promise.all([all(c.db, 'SELECT id,name,active,sig,leave_id FROM time_teachers ORDER BY ord,id'), all(c.db, `SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,cl,co,au,trip,note FROM ${ATT} WHERE day=?`, d), leaves(c, d, d)]);
     const mine = id => id === me.id, ids = await nameIds(c, ts), list = ts.filter(t => !own || mine(t.id)), came = new Set(at.filter(a => a.in_t || a.out_t).map(a => a.teacher_id));
     if (S.sigMode === 'auto') await fillSigs(c, list.filter(t => came.has(t.id)));
     const teachers = list.map(t => ({ id: t.id, name: t.name, active: t.active, ...(S.sigMode === 'auto' && came.has(t.id) && t.sig ? { sig: t.sig } : {}) }));
     return {
       signs: (await all(c.db, 'SELECT s.day,s.ts,e.ts ed FROM time_signs s LEFT JOIN time_after e ON e.day=s.day WHERE s.day=?', d)).map(x => ({ day: x.day, on: thDay(x.ts), ed: x.ed ? thDay(x.ed) : null })),   // ครูเห็นแค่ว่าลงนามแล้ว ไม่ส่งรูปลายเซ็น ผอ.
       view: true, own, leaveOk: lv.ok, teachers, s: { school: S.school, director: S.director, checker: S.checker, sigMode: S.sigMode },
-      att: at.filter(a => !own || mine(a.teacher_id)).map(a => mine(a.teacher_id) ? a : { teacher_id: a.teacher_id, day: a.day, in_t: a.in_t, out_t: a.out_t, late: a.late, cl: a.cl, co: a.co, trip: a.trip ? 1 : null }),
+      att: at.filter(a => !own || mine(a.teacher_id)).map(a => mine(a.teacher_id) ? a : { teacher_id: a.teacher_id, day: a.day, in_t: a.in_t, out_t: a.out_t, late: a.late, cl: a.cl, co: a.co, au: a.au, trip: a.trip ? 1 : null }),
       leaves: lv.list.filter(l => l.s === 'ok' && ids.has(l.n) && (!own || mine(ids.get(l.n)))).map(l => ({ id: ids.get(l.n), type: mine(ids.get(l.n)) ? l.type : '', a: l.a, b: l.b, s: l.s }))
     };
   }),
@@ -321,7 +322,7 @@ const ROUTES = {
     await syncTeachers(c);
     const [teachers, att, lv, hasDir] = await Promise.all([
       all(c.db, `SELECT id,name,pos,active${wantSig ? ',sig,leave_id' : ''} FROM time_teachers ORDER BY ord,id`),
-      all(c.db, `SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,cl,co,trip,note FROM ${ATT} WHERE day BETWEEN ? AND ?`, a, b),
+      all(c.db, `SELECT teacher_id,day,in_t,out_t,in_zone,out_zone,late,cl,co,au,trip,note FROM ${ATT} WHERE day BETWEEN ? AND ?`, a, b),
       leaves(c, a, b), kv(c.db, 'pin_director')]);
     if (wantSig) await fillSigs(c, teachers.filter(t => att.some(x => x.teacher_id === t.id && (x.in_t || x.out_t))));
     const ids = await nameIds(c, teachers);
