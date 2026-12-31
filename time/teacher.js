@@ -1,9 +1,6 @@
 let D = null, bday = '', bTick = 0, bUrls = [];
 let M = null, tab = 'home', skew = 0;
-const IN = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-5M3 12h12M11 8l4 4-4 4"/></svg>';
-const HOME = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg>';
-const OK = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>';
-const head = n => `<header class="head"><img src="logo.png" alt="ตราโรงเรียน"><div><h3>${esc(n)}</h3><p class="sub">${esc(M.s.school)}</p></div></header>`;
+const head = n => `<header class="head"><img src="logo.png" alt="ตราโรงเรียน"><div class="grow"><h3>${esc(n)}</h3><p class="sub">${esc(M.s.school)}</p></div></header>`;
 
 async function load() {
   try { M = await api('me'); } catch (e) { $('#app').innerHTML = `<main class="stack"><p class="err">${esc(e.message)}</p><button class="btn" onclick="load()">ลองใหม่</button></main>`; return; }
@@ -17,8 +14,8 @@ function bindPage() {
   const line = / Line\//i.test(navigator.userAgent);
   $('#app').innerHTML = `<main class="stack">${head('ลงเวลาครู')}
   ${line ? `<div class="card stack"><h2>กรุณาเปิดด้วยเบราว์เซอร์</h2><p>ตอนนี้เปิดอยู่ใน LINE ถ้าผูกเครื่องในนี้ เวลาสแกน QR ระบบจะจำไม่ได้</p><a class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="?openExternalBrowser=1">เปิดในเบราว์เซอร์</a></div>` : ''}
-  <form class="card stack" id="bf"><h1>ใช้ครั้งแรก</h1><p>ใส่รหัส 6 หลักที่ได้จากแอดมิน ทำครั้งเดียว ครั้งต่อไประบบจะจำเครื่องนี้ได้เอง</p>
-  <div><label for="code">รหัส 6 หลัก</label><input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>
+  <form class="card stack" id="bf"><h1>เริ่มใช้งาน</h1><p>ใส่รหัส 6 หลักที่ได้จากแอดมิน ทำครั้งเดียว ครั้งต่อไประบบจะจำเครื่องนี้ได้เอง</p>
+  <div><label for="code">รหัส 6 หลัก</label><input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" required></div>
   <p class="err" role="alert"></p><button class="btn">ถัดไป</button></form>
   <p class="sub">${M.s.gpsMode === 'first' ? 'ระบบใช้ตำแหน่งแค่ตอนลงเวลาครั้งแรก' : 'ระบบใช้ตำแหน่งตอนกดลงเวลาเท่านั้น'} และเก็บแค่ว่าอยู่ในหรือนอกโรงเรียน ไม่เก็บพิกัดและไม่ติดตามตำแหน่ง</p></main>`;
   $('#bf').onsubmit = e => { e.preventDefault(); const code = $('#code').value; busy(e.submitter || $('#bf button'), async () => {
@@ -30,26 +27,41 @@ function bindPage() {
 
 /* ---------- หน้าหลัก ---------- */
 function render() {
-  const s = M.s, t = M.today || {}, c = clock(), time = c.slice(11, 16), late = time >= s.outFrom;
+  const s = M.s, t = M.today || {}, c = clock(), day = c.slice(0, 10), time = c.slice(11, 16), late = time >= s.outFrom, shut = M.hist.find(h => h.au);
+  const wait = M.reqs.find(r => r.type === 'forgot' && r.status === 'wait' && r.in_t && r.day === day);
+  const state = (tone, icon, b, sub) => `<div class="punch wait ${tone}" role="status"><i>${ic(icon)}</i><div><b>${b}</b><span>${sub}</span></div></div>`;
   let box;
-  if (!s.placed) box = `<div class="punch wait"><b>ยังไม่พร้อมใช้</b><span>แอดมินยังไม่ได้ตั้งตำแหน่งโรงเรียน</span></div>`;
-  else if (t.out_t) box = `<div class="punch wait" role="status">${OK}<b>ลงเวลาครบแล้ว</b></div>`;
-  else if (late) box = `<button class="punch out" onclick="askOut()">${HOME}<b>ลงเวลากลับ</b><span>${t.in_t ? 'แตะตอนเลิกงาน' : 'วันนี้ยังไม่มีเวลามา'}</span></button>`;
-  else if (t.in_t) box = `<div class="punch wait" role="status">${OK}<b>ลงเวลามาแล้ว</b><span>ลงเวลากลับได้ตั้งแต่ ${s.outFrom} น.</span></div>`;
-  else box = `<button class="punch" id="pin" onclick="pressIn(this)">${IN}<b>ลงเวลามา</b><span>แตะครั้งเดียว เสร็จเลย</span></button>`;
-  const wait = M.reqs.find(r => r.type === 'forgot' && r.status === 'wait' && r.in_t && r.day === c.slice(0, 10));
-  const home = `<div class="clock"><p>${longDate(c.slice(0, 10))}</p><b id="clk">${time}</b></div>${box}
-  ${M.hist.some(h => h.au) ? `<div class="card row"><span class="grow"><b class="late">ลืมกดออก ${shortDate(M.hist.find(h => h.au).day)}</b><br><span class="sub">ระบบลงเวลาออกให้ ${M.hist.find(h => h.au).au} น. แตะเพื่อยืนยันเวลาจริงและใส่ลายเซ็น</span></span><button class="btn s" onclick="askClosed()">ยืนยัน</button></div>` : ''}
-  ${M.owed.length ? `<div class="card row"><span class="grow"><b class="late">ค้างลงเวลา ${M.owed.length} วัน</b><br><span class="sub">${M.owed.slice(0, 3).map(o => shortDate(o.day)).join(', ')}${M.owed.length > 3 ? ' และอื่น ๆ' : ''}</span></span><button class="btn s" onclick="fixOwed()">ช่วยจัดการ</button></div>` : ''}
-  <p class="err" id="msg" role="alert" style="text-align:center"></p>
-  <div class="two">${[['เวลามา', t.in_t, t.in_zone, t.late], ['เวลากลับ', t.out_t, t.out_zone]].map(x => `<div class="card time"><span class="sub">${x[0]}</span><b>${x[1] ? x[1] + '<small> น.</small>' : '–'}</b>${x[1] ? `<span class="pill ${x[3] ? 'late' : 'ok'}">${x[3] && wait ? `รอรับรอง ${wait.in_t} น.` : x[3] ? `สาย ${x[3]} นาที` : x[2] === 'out' ? '' : 'เรียบร้อย'}</span>${x[2] === 'out' ? '<span class="pill trip" style="margin:0">นอกโรงเรียน</span>' : ''}` : ''}</div>`).join('')}</div>
-  <p class="sub" style="text-align:center">${M.needGps ? `ในระยะ ${s.near} เมตรนับว่าอยู่ในโรงเรียน` : 'กรุณาลงเวลาเมื่อถึงโรงเรียน ระบบไม่ได้เช็คตำแหน่ง'}</p>
-  ${s.sigMode === 'auto' && !M.hasSig ? `<div class="card row"><span class="grow">ยังไม่มีลายเซ็นในเล่ม</span><button class="btn s" onclick="sigEdit(this)">เพิ่มลายเซ็น</button></div>` : ''}<button class="btn l" onclick="other()">ไปราชการ / ลืมลงเวลา / ลา</button>`;
-  const hist = `<h1>เวลาของฉัน</h1><div class="card row"><span class="grow">${M.owed.length ? `<b class="late">ค้างลงเวลา ${M.owed.length} วัน</b>` : '<b class="ok">ไม่มีวันค้างลงเวลา</b>'}</span>${M.owed.length ? '<button class="btn s" onclick="fixOwed()">ช่วยจัดการ</button>' : ''}</div>${s.sigMode === 'auto' ? `<div class="card row"><span class="grow">${M.hasSig ? 'มีลายเซ็นสำหรับใส่ในเล่มแล้ว' : 'ยังไม่มีลายเซ็นสำหรับพิมพ์ลงเล่ม'}</span><button class="btn s ${M.hasSig ? 'l' : ''}" onclick="sigEdit(this)">${M.hasSig ? 'จัดการลายเซ็น' : 'เพิ่มลายเซ็น'}</button></div>` : ''}
-  <div class="card">${M.hist.map(h => `<div class="li"><span>${shortDate(h.day)}</span><span class="grow">${h.in_t || h.out_t ? `${h.in_t ? h.in_t + '\u00a0น.' : '–'} ถึง ${h.out_t ? h.out_t + '\u00a0น.' : h.au ? h.au + '\u00a0น. <span class="sub">(ระบบปิดให้)</span>' : '–'}` : ''}</span>${tags(h)}</div>`).join('') || '<p class="sub">ยังไม่มีข้อมูล</p>'}</div>
-  ${M.reqs.length ? `<h2>เรื่องที่แจ้งไว้</h2><div class="card">${M.reqs.map(r => `<div class="li"><span>${shortDate(r.day)}</span><span class="grow">${r.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'}</span><span class="pill ${{ wait: 'late', ok: 'ok', no: 'none' }[r.status]}">${{ wait: 'รอรับรอง', ok: 'รับรองแล้ว', no: 'ไม่รับรอง' }[r.status]}</span></div>`).join('')}</div>` : ''}`;
-  $('#app').innerHTML = `<main class="stack">${head(M.name)}${tab === 'home' ? home : tab === 'book' ? bookHtml(c.slice(0, 10)) : hist}</main><nav class="tabs" aria-label="เมนูหลัก">${[['home', 'ลงเวลา'], ['hist', 'เวลาของฉัน'], ...(s.teacherBook === 'off' ? [] : [['book', 'เล่ม']])].map(x => `<button aria-pressed="${tab === x[0]}" onclick="tab='${x[0]}';render()">${x[1]}</button>`).join('')}</nav>`;
+  if (!s.placed) box = state('off', 'warn', 'ยังไม่พร้อมใช้', 'แอดมินยังไม่ได้ตั้งตำแหน่งโรงเรียน');
+  else if (t.out_t) box = state('', 'ok', 'ลงเวลาครบแล้ว', 'บันทึกเวลากลับแล้ว');
+  else if (late) box = `<button class="punch out" onclick="askOut()"><i>${ic('home')}</i><div><b>ลงเวลากลับ</b><span>${t.in_t ? 'แตะตอนเลิกงาน' : 'วันนี้ยังไม่มีเวลามา'}</span></div></button>`;
+  else if (t.in_t) box = state('', 'ok', 'ลงเวลามาแล้ว', `กดกลับได้ตั้งแต่ ${s.outFrom} น.`);
+  else box = `<button class="punch" id="pin" onclick="pressIn(this)"><i>${ic('in')}</i><div><b>ลงเวลามา</b><span>แตะครั้งเดียว เสร็จเลย</span></div></button>`;
+  const slot = (l, v, zone, note) => `<div><span>${l}</span><b>${v ? v + '<small> น.</small>' : '–'}</b>${v && (note || zone === 'out') ? `<em>${note || 'นอกโรงเรียน'}</em>` : ''}</div>`;
+  const note = (b, sub, btn, go) => `<div class="note">${ic('warn')}<div class="grow"><b>${b}</b><span class="sub">${sub}</span></div><button class="btn s" onclick="${go}">${btn}</button></div>`;
+  const home = `<section class="hero">${head(M.name)}<div class="clock"><p>${longDate(day)}</p><b id="clk">${time}</b></div>
+  <div class="slots">${slot('เวลามา', t.in_t, t.in_zone, wait ? `รอรับรอง ${wait.in_t} น.` : t.late ? `สาย ${t.late} นาที` : '')}${slot('เวลากลับ', t.out_t, t.out_zone, '')}</div></section>
+  ${box}<p class="err" id="msg" role="alert" style="text-align:center"></p>
+  ${shut ? note(`ลืมกดออก ${shortDate(shut.day)}`, 'บอกเวลากลับจริง แล้วลายเซ็นจะเข้าเล่ม', 'ยืนยัน', 'askClosed()') : ''}
+  ${M.owed.length ? note(`ค้างลงเวลา ${M.owed.length} วัน`, M.owed.slice(0, 2).map(o => shortDate(o.day)).join(', ') + (M.owed.length > 2 ? ` และอีก ${M.owed.length - 2} วัน` : ''), 'ช่วยจัดการ', 'fixOwed()') : ''}
+  ${s.sigMode === 'auto' && !M.hasSig ? note('ยังไม่มีลายเซ็น', 'เพิ่มครั้งเดียว ใช้ในเล่มได้ตลอด', 'เพิ่ม', 'sigEdit(this)') : ''}
+  <div class="tiles">${[['t1', 'car', 'ไปราชการ', "reqForm('trip')"], ['t2', 'edit', 'ลืมลงเวลา', "reqForm('forgot')"], ['t3', 'leave', 'ลา', "location.href='/'"]].map(x => `<button onclick="${x[3]}"><i class="${x[0]}">${ic(x[1])}</i>${x[2]}</button>`).join('')}</div>
+  <h2 class="sec">สัปดาห์นี้</h2>${week(day)}
+  <p class="sub" style="text-align:center">${M.needGps ? `ในระยะ ${s.near} เมตรนับว่าอยู่ในโรงเรียน` : 'กรุณาลงเวลาเมื่อถึงโรงเรียน ระบบไม่ได้เช็คตำแหน่ง'}</p>`;
+  const mo = M.hist.filter(h => h.day.slice(0, 7) === day.slice(0, 7));
+  const hist = `${head(M.name)}<h1>เวลาของฉัน</h1>
+  <div class="card tot">${[['มา', mo.filter(h => h.in_t || h.out_t).length, 'วัน'], ['สาย', mo.filter(h => h.late).length, 'ครั้ง'], ['ค้างลงเวลา', M.owed.length, 'วัน']].map(x => `<div><b>${x[1]}</b><span>${x[0]} (${x[2]})</span></div>`).join('')}</div>
+  <p class="sub" style="margin-top:-4px">มาและสาย นับเฉพาะเดือน${MON[+day.slice(5, 7) - 1]}</p>
+  ${M.owed.length ? note(`ค้างลงเวลา ${M.owed.length} วัน`, 'กรอกครั้งเดียวหลายวันได้', 'ช่วยจัดการ', 'fixOwed()') : ''}
+  <div class="card">${M.hist.map(h => `<div class="li"><span>${shortDate(h.day)}<small>${DAY[wd(h.day)]}</small></span><span class="grow">${h.in_t || h.out_t ? `${h.in_t || '–'} ถึง ${h.out_t ? h.out_t + '\u00a0น.' : h.au ? h.au + '\u00a0น.' : '–'}${h.au ? '<br><span class="sub">ระบบปิดให้ รอยืนยัน</span>' : ''}` : ''}</span>${h.au ? '<button class="btn s l" onclick="askClosed()">ยืนยัน</button>' : tags(h)}</div>`).join('') || '<p class="sub">ยังไม่มีข้อมูล เริ่มนับเมื่อลงเวลาครั้งแรก</p>'}</div>
+  ${M.reqs.length ? `<h2 class="sec">เรื่องที่แจ้งไว้</h2><div class="card">${M.reqs.map(r => `<div class="li"><span>${shortDate(r.day)}</span><span class="grow">${r.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'}</span><span class="pill ${{ wait: 'late', ok: 'ok', no: 'none' }[r.status]}">${{ wait: 'รอรับรอง', ok: 'รับรองแล้ว', no: 'ไม่รับรอง' }[r.status]}</span></div>`).join('')}</div>` : ''}
+  ${s.sigMode === 'auto' ? `<h2 class="sec">ลายเซ็น</h2><div class="card row"><span class="grow">${M.hasSig ? 'มีลายเซ็นสำหรับใส่ในเล่มแล้ว' : 'ยังไม่มีลายเซ็นสำหรับใส่ในเล่ม'}</span><button class="btn s ${M.hasSig ? 'l' : ''}" onclick="sigEdit(this)">${M.hasSig ? 'จัดการ' : 'เพิ่มลายเซ็น'}</button></div>` : ''}`;
+  $('#app').innerHTML = `<main class="stack">${tab === 'home' ? home : tab === 'book' ? bookHtml(day) : hist}</main><nav class="tabs" aria-label="เมนูหลัก">${[['home', 'ลงเวลา', 'clock'], ['hist', 'เวลาของฉัน', 'list'], ...(s.teacherBook === 'off' ? [] : [['book', 'เล่ม', 'book']])].map(x => `<button aria-pressed="${tab === x[0]}" onclick="tab='${x[0]}';render();scrollTo(0,0)">${ic(x[2])}${x[1]}</button>`).join('')}</nav>`;
   if (tab === 'book') openBook();
+}
+// จันทร์–ศุกร์ของสัปดาห์นี้ (เสาร์–อาทิตย์แสดงสัปดาห์ที่เพิ่งผ่านไป)
+function week(day) {
+  const mon = addDay(day, -((wd(day) + 6) % 7));
+  return `<div class="card week">${[0, 1, 2, 3, 4].map(i => { const d = addDay(mon, i), h = M.hist.find(x => x.day === d), v = h?.trip ? ['trip', 'ราชการ'] : h?.in_t ? [h.late ? 'late' : 'ok', h.in_t] : M.owed.some(o => o.day === d) ? ['late', 'ค้าง'] : ['', '–']; return `<div class="${d === day ? 'now' : ''}">${['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.'][i]}<b>${+d.slice(8)}</b><strong class="${v[0]}">${v[1]}</strong></div>`; }).join('')}</div>`;
 }
 const tags = h => !h.trip && !h.late && (h.cl || h.co) ? '<span class="pill ok">ผอ. รับรอง</span>' : h.trip ? '<span class="pill trip">ไปราชการ</span>' : h.late ? '<span class="pill late">สาย</span>' : h.in_zone === 'out' || h.out_zone === 'out' ? '<span class="pill trip">นอกโรงเรียน</span>' : '<span class="pill ok">ปกติ</span>';
 
@@ -81,7 +93,7 @@ async function punch(kind, btn) {
 function askClosed() {
   const h = M.hist.find(x => x.au); if (!h) return;
   const c = ['16:30', '17:00', '17:30', '18:00'].filter(x => x > h.in_t);
-  sheet(`<form class="stack" id="cf"><h2>${longDate(h.day)}<br>กลับกี่โมง</h2><p>วันนั้นลืมกดออก ระบบลงเวลาออกให้ ${h.au} น. ไว้ก่อน เลือกเวลาที่กลับจริง แล้วลายเซ็นของคุณจะเข้าเล่ม</p><div class="chips">${c.map(x => `<button type="button" onclick="$('#ct').value='${x}';$$('.chips button').forEach(b=>b.setAttribute('aria-pressed',b===this))" aria-pressed="false">${x}</button>`).join('')}</div>
+  sheet(`<form class="stack" id="cf"><h2>${longDate(h.day)}<br>กลับกี่โมง</h2><p>วันนั้นลืมกดออก ระบบลงเวลาออกให้ ${h.au} น. ไว้ก่อน เลือกเวลาที่กลับจริง แล้วลายเซ็นของคุณจะเข้าเล่ม</p><div class="chips ${c.length === 4 ? 'c4' : ''}">${c.map(x => `<button type="button" onclick="$('#ct').value='${x}';$$('.chips button').forEach(b=>b.setAttribute('aria-pressed',b===this))" aria-pressed="false">${x}</button>`).join('')}</div>
   <div><label for="ct">หรือใส่เวลาเอง</label><input type="time" id="ct" required></div><p class="err" role="alert"></p><button class="btn g">ยืนยันเวลานี้</button><button type="button" class="btn l" onclick="closeSheet()">ไว้ทีหลัง</button></form>`);
   $('#cf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
     await api('confirmout', { day: h.day, out_t: $('#ct').value }); await load(); closeSheet(); toast(M.hasSig ? 'ยืนยันแล้ว ลายเซ็นเข้าเล่มแล้ว' : 'ยืนยันแล้ว กรุณาเพิ่มลายเซ็นด้วย'); askClosed();
@@ -92,10 +104,9 @@ function askOut() { sheet(`<div class="stack"><h2>กลับบ้านแล
 /* ---------- ดูเล่มลงเวลา (ดูอย่างเดียว) ---------- */
 function bookHtml(t) {
   bday = bday || t;
-  return `<h1>เล่มลงเวลา</h1><div class="row" style="flex-wrap:nowrap"><button class="btn l" onclick="moveBook(-1)">ก่อน</button><input type="date" aria-label="เลือกวันที่" value="${bday}" max="${t}" onchange="if(this.value){bday=this.value;render()}" style="min-width:0"><button class="btn l" onclick="moveBook(1)" ${bday >= t ? 'disabled' : ''}>ถัดไป</button></div>
-  <p style="text-align:center">${longDate(bday)}</p><p class="sub" id="bmsg" role="status" style="text-align:center">กำลังเปิดเล่ม...</p><div id="bpages" class="stack"></div>`;
+  return `${head(M.name)}<h1>เล่มลงเวลา</h1>${dateNav(bday, 'goBook', t)}<p class="sub" id="bmsg" role="status" style="text-align:center">กำลังเปิดเล่ม...</p><div id="bpages" class="stack"></div>`;
 }
-function moveBook(n) { bday = new Date(Date.parse(bday) + n * 864e5).toISOString().slice(0, 10); render(); }
+function goBook(d) { if (d > clock().slice(0, 10)) return; bday = d; render(); }
 async function openBook() {
   const k = ++bTick, off = () => k !== bTick || !$('#bpages');
   try {
@@ -126,9 +137,6 @@ function fixOwed() {
 }
 
 /* ---------- ไปราชการ / ลืมลงเวลา / ลา ---------- */
-function other() {
-  sheet(`<div class="stack"><h2>เลือกเรื่องที่ต้องการแจ้ง</h2><button class="big" onclick="reqForm('trip')"><b>ไปราชการ</b><span class="sub">บอกสถานที่ แล้วส่งให้ ผอ. รับรอง</span></button><button class="big" onclick="reqForm('forgot')"><b>ลืมลงเวลา</b><span class="sub">ขอแก้ย้อนหลัง พร้อมเหตุผล</span></button><button class="big" onclick="location.href='/'"><b>ลา</b><span class="sub">ไปที่ระบบลาออนไลน์</span></button><button class="btn l" onclick="closeSheet()">ปิด</button></div>`);
-}
 function reqForm(type, on) {
   const d = on || clock().slice(0, 10), trip = type === 'trip';
   sheet(`<form class="stack" id="rf"><h2>${trip ? 'ไปราชการ' : 'ลืมลงเวลา'}</h2>

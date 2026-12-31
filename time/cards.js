@@ -2,8 +2,8 @@
 const canShareImgs = f => matchMedia('(pointer: coarse)').matches && !!navigator.canShare && navigator.canShare({ files: [f] });
 function saveFile(b, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
 async function makeCards(list) {
-  const F = '"Noto Sans Thai", sans-serif', W = 1080, H = 1350, url = location.host + '/time';
-  const [logo] = await Promise.all([bkImg('logo-book.png'), ...[400, 600, 700].map(w => document.fonts.load(`${w} 40px "Noto Sans Thai"`, 'กA1').catch(() => { }))]);
+  const F = '"Plex Thai", sans-serif', W = 1080, H = 1350, url = location.host + '/time';
+  const [logo] = await Promise.all([bkImg('logo-book.png'), ...[400, 600, 700].map(w => document.fonts.load(`${w} 40px "Plex Thai"`, 'กA1').catch(() => { }))]);
   const q = qrcode(0, 'M'); q.addData(location.origin + '/time/'); q.make(); const N = q.getModuleCount();
   const exp = new Date(Date.now() + 7 * 864e5 + 7 * 3600e3).toISOString().slice(0, 10);
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d');
