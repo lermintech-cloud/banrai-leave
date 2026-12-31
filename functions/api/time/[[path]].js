@@ -12,6 +12,7 @@ const DEFAULTS = {
   gpsMode: 'always', // always = เช็คตำแหน่งทุกครั้ง, first = เช็คแค่ครั้งแรกของแต่ละเครื่อง
   lateAfter: '08:30',
   outFrom: '16:30',
+  startDay: '2027-01-04', // วันเริ่มใช้จริง: วันก่อนหน้านี้ไม่นับว่าค้างลงเวลา
   teacherBook: 'all', // ครูดูเล่ม: all = ทั้งเล่ม, own = เฉพาะของตัวเอง, off = ปิด
   sigMode: 'auto',  // blank = พิมพ์แล้วเซ็นเอง, auto = ใส่ลายเซ็นของครูเมื่อลงเวลา
 };
@@ -172,6 +173,22 @@ const certList = c => all(c.db, `SELECT * FROM (
   ) ORDER BY day DESC, name LIMIT 600`, now().day);
 const pubS = S => ({ school: S.school, near: S.near, max: S.max, lateAfter: S.lateAfter, outFrom: S.outFrom, sigMode: S.sigMode, teacherBook: S.teacherBook, gpsMode: S.gpsMode, placed: S.lat != null });
 
+// วันที่ครูยังค้างลงเวลา • นับเฉพาะวันทำงานที่มีครูลงเวลาอย่างน้อย 3 คน (วันหยุดจึงไม่ถูกนับ) ตั้งแต่ครูคนนั้นเริ่มใช้ • ไม่นับวันลา ไปราชการ วันที่ ผอ. รับรอง และวันที่ส่งเรื่องไว้แล้ว
+async function owed(c, me, today) {
+  const first = await one(c.db, 'SELECT MIN(d) d FROM (SELECT MIN(day) d FROM time_att WHERE teacher_id=?1 UNION ALL SELECT date(MIN(created)/1000+25200,\'unixepoch\') FROM time_devices WHERE teacher_id=?1)', me.id);
+  const from = [c.S.startDay, first?.d || today, new Date(Date.parse(today) - 60 * 864e5).toISOString().slice(0, 10)].sort().pop(); if (from >= today) return [];
+  const [days, mine, rq, lv, ids] = await Promise.all([
+    all(c.db, "SELECT day FROM time_att WHERE day>=? AND day<? AND in_t IS NOT NULL AND strftime('%w',day) NOT IN ('0','6') GROUP BY day HAVING COUNT(*)>=3 ORDER BY day DESC", from, today),
+    all(c.db, `SELECT day,in_t,out_t,co,trip FROM ${ATT} WHERE teacher_id=? AND day>=?`, me.id, from),
+    all(c.db, "SELECT type,day,day2,in_t,out_t FROM time_requests WHERE teacher_id=? AND status='wait' AND day2>=?", me.id, from), leaves(c, from, today), nameIds(c, [me])]);
+  return days.map(({ day }) => {
+    const a = mine.find(x => x.day === day) || {}, q = rq.filter(r => r.day <= day && r.day2 >= day);
+    if (a.trip || q.some(r => r.type === 'trip') || lv.list.some(l => ids.get(l.n) === me.id && l.a <= day && l.b >= day)) return null;
+    const i = !a.in_t && !q.some(r => r.in_t), o = !a.out_t && !a.co && !q.some(r => r.out_t);
+    return i || o ? { day, in: i, out: o, in_t: a.in_t || null, out_t: a.out_t || null } : null;
+  }).filter(Boolean);
+}
+
 const ROUTES = {
   /* ===== ครู ===== */
   'GET me': pub(async c => {
@@ -181,7 +198,7 @@ const ROUTES = {
     const reqs = await all(c.db, 'SELECT id,type,day,day2,in_t,status FROM time_requests WHERE teacher_id=? ORDER BY id DESC LIMIT 5', me.id);
     if (c.S.sigMode === 'auto') await fillSigs(c, [me]);
     // ต่ออายุการจำเครื่องทุกครั้งที่ใช้งาน
-    return json({ bound: true, needGps: await needGps(c, me), name: me.name, hasSig: !!me.sig, now: t, today: hist.find(h => h.day === t.day) || null, hist, reqs, s: pubS(c.S) }, 200, { 'set-cookie': setCookie(c.url, 'bt_dev', cookie(c.req, 'bt_dev'), YEAR) });
+    return json({ bound: true, needGps: await needGps(c, me), name: me.name, hasSig: !!me.sig, now: t, today: hist.find(h => h.day === t.day) || null, owed: await owed(c, me, t.day), hist, reqs, s: pubS(c.S) }, 200, { 'set-cookie': setCookie(c.url, 'bt_dev', cookie(c.req, 'bt_dev'), YEAR) });
   }),
   'POST bind': pub(async c => {
     if (await device(c)) throw new Err('เครื่องนี้ผูกกับครูอยู่แล้ว');
@@ -452,6 +469,7 @@ const ROUTES = {
   'POST settings': admin(async c => {
     const b = c.body, s = { ...c.S };
     for (const k of ['school', 'area', 'director', 'checker']) if (k in b) s[k] = text(b[k], 120);
+    if ('startDay' in b) { if (!isDay(b.startDay)) throw new Err('วันเริ่มใช้ไม่ถูกต้อง'); s.startDay = b.startDay; }
     for (const k of ['lateAfter', 'outFrom']) if (k in b) { if (!isTime(b[k])) throw new Err('เวลาไม่ถูกต้อง'); s[k] = b[k]; }
     if (s.lateAfter >= s.outFrom) throw new Err('เวลาลงกลับต้องหลังเวลาสาย');
     for (const [k, lo, hi] of [['near', 30, 5000], ['max', 50, 100000]]) if (k in b) { const n = Math.round(+b[k]); if (!(n >= lo && n <= hi)) throw new Err('ระยะไม่ถูกต้อง'); s[k] = n; }

@@ -39,11 +39,12 @@ function render() {
   else box = `<button class="punch" id="pin" onclick="pressIn(this)">${IN}<b>ลงเวลามา</b><span>แตะครั้งเดียว เสร็จเลย</span></button>`;
   const wait = M.reqs.find(r => r.type === 'forgot' && r.status === 'wait' && r.in_t && r.day === c.slice(0, 10));
   const home = `<div class="clock"><p>${longDate(c.slice(0, 10))}</p><b id="clk">${time}</b></div>${box}
+  ${M.owed.length ? `<div class="card row"><span class="grow"><b class="late">ค้างลงเวลา ${M.owed.length} วัน</b><br><span class="sub">${M.owed.slice(0, 3).map(o => shortDate(o.day)).join(', ')}${M.owed.length > 3 ? ' และอื่น ๆ' : ''}</span></span><button class="btn s" onclick="fixOwed()">ช่วยจัดการ</button></div>` : ''}
   <p class="err" id="msg" role="alert" style="text-align:center"></p>
   <div class="two">${[['เวลามา', t.in_t, t.in_zone, t.late], ['เวลากลับ', t.out_t, t.out_zone]].map(x => `<div class="card time"><span class="sub">${x[0]}</span><b>${x[1] ? x[1] + '<small> น.</small>' : '–'}</b>${x[1] ? `<span class="pill ${x[3] ? 'late' : 'ok'}">${x[3] && wait ? `รอรับรอง ${wait.in_t} น.` : x[3] ? `สาย ${x[3]} นาที` : x[2] === 'out' ? '' : 'เรียบร้อย'}</span>${x[2] === 'out' ? '<span class="pill trip" style="margin:0">นอกโรงเรียน</span>' : ''}` : ''}</div>`).join('')}</div>
   <p class="sub" style="text-align:center">${M.needGps ? `ในระยะ ${s.near} เมตรนับว่าอยู่ในโรงเรียน` : 'กรุณาลงเวลาเมื่อถึงโรงเรียน ระบบไม่ได้เช็คตำแหน่ง'}</p>
   ${s.sigMode === 'auto' && !M.hasSig ? `<div class="card row"><span class="grow">ยังไม่มีลายเซ็นในเล่ม</span><button class="btn s" onclick="sigEdit(this)">เพิ่มลายเซ็น</button></div>` : ''}<button class="btn l" onclick="other()">ไปราชการ / ลืมลงเวลา / ลา</button>`;
-  const hist = `<h1>เวลาของฉัน</h1>${s.sigMode === 'auto' ? `<div class="card row"><span class="grow">${M.hasSig ? 'มีลายเซ็นสำหรับใส่ในเล่มแล้ว' : 'ยังไม่มีลายเซ็นสำหรับพิมพ์ลงเล่ม'}</span><button class="btn s ${M.hasSig ? 'l' : ''}" onclick="sigEdit(this)">${M.hasSig ? 'จัดการลายเซ็น' : 'เพิ่มลายเซ็น'}</button></div>` : ''}
+  const hist = `<h1>เวลาของฉัน</h1><div class="card row"><span class="grow">${M.owed.length ? `<b class="late">ค้างลงเวลา ${M.owed.length} วัน</b>` : '<b class="ok">ไม่มีวันค้างลงเวลา</b>'}</span>${M.owed.length ? '<button class="btn s" onclick="fixOwed()">ช่วยจัดการ</button>' : ''}</div>${s.sigMode === 'auto' ? `<div class="card row"><span class="grow">${M.hasSig ? 'มีลายเซ็นสำหรับใส่ในเล่มแล้ว' : 'ยังไม่มีลายเซ็นสำหรับพิมพ์ลงเล่ม'}</span><button class="btn s ${M.hasSig ? 'l' : ''}" onclick="sigEdit(this)">${M.hasSig ? 'จัดการลายเซ็น' : 'เพิ่มลายเซ็น'}</button></div>` : ''}
   <div class="card">${M.hist.map(h => `<div class="li"><span>${shortDate(h.day)}</span><span class="grow">${h.in_t || h.out_t ? `${h.in_t ? h.in_t + ' น.' : '–'} ถึง ${h.out_t ? h.out_t + ' น.' : '–'}` : ''}</span>${tags(h)}</div>`).join('') || '<p class="sub">ยังไม่มีข้อมูล</p>'}</div>
   ${M.reqs.length ? `<h2>เรื่องที่แจ้งไว้</h2><div class="card">${M.reqs.map(r => `<div class="li"><span>${shortDate(r.day)}</span><span class="grow">${r.type === 'trip' ? 'ไปราชการ' : 'ลืมลงเวลา'}</span><span class="pill ${{ wait: 'late', ok: 'ok', no: 'none' }[r.status]}">${{ wait: 'รอรับรอง', ok: 'รับรองแล้ว', no: 'ไม่รับรอง' }[r.status]}</span></div>`).join('')}</div>` : ''}`;
   $('#app').innerHTML = `<main class="stack">${head(M.name)}${tab === 'home' ? home : tab === 'book' ? bookHtml(c.slice(0, 10)) : hist}</main><nav class="tabs" aria-label="เมนูหลัก">${[['home', 'ลงเวลา'], ['hist', 'เวลาของฉัน'], ...(s.teacherBook === 'off' ? [] : [['book', 'เล่ม']])].map(x => `<button aria-pressed="${tab === x[0]}" onclick="tab='${x[0]}';render()">${x[1]}</button>`).join('')}</nav>`;
@@ -95,12 +96,30 @@ async function openBook() {
   } catch (e) { if (!off()) { $('#bmsg').textContent = e.message; $('#bmsg').className = 'err'; } }
 }
 
+/* ---------- วันที่ค้างลงเวลา: กรอกเวลาจริงหลายวันในหน้าเดียว ส่งให้ ผอ. รับรอง ---------- */
+function fixOwed() {
+  const list = M.owed.slice(0, 10);
+  sheet(`<form class="stack" id="of"><h2>ค้างลงเวลา ${M.owed.length} วัน</h2><p>ใส่เวลาที่มาและกลับจริง วันไหนยังไม่แน่ใจให้เว้นว่างไว้ก่อน</p>
+  ${list.map((o, i) => `<fieldset class="owe"><legend>${DAY[wd(o.day)]} ${shortDate(o.day)}</legend><div class="two">${[['in', 'เวลามา', o.in, o.in_t], ['out', 'เวลากลับ', o.out, o.out_t]].map(x => `<div><label for="o${x[0]}${i}">${x[1]}</label>${x[2] ? `<input type="time" id="o${x[0]}${i}">` : `<b id="o${x[0]}${i}" class="ok had">${x[3] ? x[3] + ' น.' : 'ส่งแล้ว'}</b>`}</div>`).join('')}</div>${o.in && o.out ? `<button type="button" class="btn s l" onclick="reqForm('trip','${o.day}')">วันนั้นไปราชการ</button> <button type="button" class="btn s l" onclick="location.href='/'">วันนั้นลา</button>` : ''}</fieldset>`).join('')}
+  ${M.owed.length > 10 ? '<p class="sub">แสดงครั้งละ 10 วัน ส่งแล้ววันที่เหลือจะขึ้นมาต่อ</p>' : ''}<div><label for="ow">เหตุผล</label><input id="ow" maxlength="200" value="ลืมกดลงเวลา" required></div>
+  <p class="err" role="alert"></p><button class="btn g">ส่งให้ ผอ. รับรอง</button><button type="button" class="btn l" onclick="closeSheet()">ไว้ทีหลัง</button></form>`);
+  $('#of').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
+    const v = id => $('#' + id).value || undefined, reason = $('#ow').value;
+    const go = list.map((o, i) => ({ type: 'forgot', day: o.day, in_t: o.in ? v('oin' + i) : undefined, out_t: o.out ? v('oout' + i) : undefined, a: o.in_t, b: o.out_t })).filter(r => r.in_t || r.out_t);
+    if (!go.length) throw new Error('กรุณาใส่เวลาอย่างน้อย 1 วัน');
+    for (const r of go) if ((r.in_t || r.a) && (r.out_t || r.b) && (r.in_t || r.a) >= (r.out_t || r.b)) throw new Error(`${shortDate(r.day)} เวลากลับต้องหลังเวลามา`);
+    let n = 0, bad = ''; for (const { a, b, ...r } of go) { try { await api('request', { ...r, reason }); n++; } catch (x) { bad = x.message; break; } }
+    await load(); if (!bad) closeSheet(); else { fixOwed(); $('#of .err').textContent = `ส่งแล้ว ${n} วัน ที่เหลือส่งไม่สำเร็จ: ${bad}`; }
+    if (n) toast(`ส่งแล้ว ${n} วัน รอ ผอ. รับรอง`);
+  }); };
+}
+
 /* ---------- ไปราชการ / ลืมลงเวลา / ลา ---------- */
 function other() {
   sheet(`<div class="stack"><h2>เลือกเรื่องที่ต้องการแจ้ง</h2><button class="big" onclick="reqForm('trip')"><b>ไปราชการ</b><span class="sub">บอกสถานที่ แล้วส่งให้ ผอ. รับรอง</span></button><button class="big" onclick="reqForm('forgot')"><b>ลืมลงเวลา</b><span class="sub">ขอแก้ย้อนหลัง พร้อมเหตุผล</span></button><button class="big" onclick="location.href='/'"><b>ลา</b><span class="sub">ไปที่ระบบลาออนไลน์</span></button><button class="btn l" onclick="closeSheet()">ปิด</button></div>`);
 }
-function reqForm(type) {
-  const d = clock().slice(0, 10), trip = type === 'trip';
+function reqForm(type, on) {
+  const d = on || clock().slice(0, 10), trip = type === 'trip';
   sheet(`<form class="stack" id="rf"><h2>${trip ? 'ไปราชการ' : 'ลืมลงเวลา'}</h2>
   ${trip ? `<div class="two"><div><label for="d1">ตั้งแต่วันที่</label><input type="date" id="d1" value="${d}" required></div><div><label for="d2">ถึงวันที่</label><input type="date" id="d2" value="${d}" required></div></div>`
       : `<div><label for="d1">วันที่ลืม</label><input type="date" id="d1" value="${d}" max="${d}" required></div><div class="two"><div><label for="t1">เวลามา</label><input type="time" id="t1"></div><div><label for="t2">เวลากลับ</label><input type="time" id="t2"></div></div><p class="sub">กรอกเฉพาะเวลาที่ลืม</p>`}
