@@ -56,7 +56,7 @@ async function drawDay(p, D, d, rs, n, pages, logo, sigs) {
     [[2, 'in_t'], [4, 'out_t']].forEach(([j, f]) => { if (!r.a[f]) return; p.text(r.a[f] + ' น.', mid(j), y, 14.5, { align: 'center', max: 17 }); if (S.sigMode === 'auto') p.img(sigs.get(r.t.id), X[j + 1] + 1, t + .6, 26, h - 1.2); });
     if (r.a.au) { p.text(r.a.au + ' น.', mid(4), y, 14.5, { align: 'center', max: 17 }); p.text('ระบบปิดให้', mid(5), y - .2, 12, { align: 'center' }); }
     if (r.a.co && !r.a.out_t) p.text('ผอ. รับรอง', mid(5), y - .2, 12, { align: 'center' });
-    const note = [r.a.trip ? 'ไปราชการ' : '', r.l && r.l.s === 'ok' ? leaveName(r.l) : '', r.a.note].filter(Boolean);   // สาย นอกโรงเรียน และการรับรอง ดูได้ในหน้าผู้ดูแล ไม่พิมพ์ในช่องหมายเหตุ
+    const note = D.noNote ? [] : [r.a.trip ? 'ไปราชการ' : '', r.l && r.l.s === 'ok' ? leaveName(r.l) : '', r.a.note].filter(Boolean);   // สาย นอกโรงเรียน และการรับรอง ดูได้ในหน้าผู้ดูแล ไม่พิมพ์ในช่องหมายเหตุ
     if (p.width(note.join(', '), 12) <= 23 || note.length < 2) p.text(note.join(', '), mid(6), y - .2, 12, { align: 'center', max: 23 });
     else { const q = Math.ceil(note.length / 2); p.text(note.slice(0, q).join(', '), mid(6), t + 4, 10.5, { align: 'center', max: 23 }); p.text(note.slice(q).join(', '), mid(6), t + 7.7, 10.5, { align: 'center', max: 23 }); }
   }

@@ -1,4 +1,4 @@
-let role = null, view = 'day', day = '', month = '', D = null, bookSpan = 'day';
+let role = null, view = 'day', day = '', month = '', D = null, bookSpan = 'day', noNote = false; try { noNote = localStorage.getItem('bt_nonote') === '1'; } catch { }
 const NAV = [['day', 'วันนี้'], ['month', 'รายเดือน'], ['book', 'เล่มลงเวลา'], ['sign', 'ผอ. รับรอง / ลงนาม'], ['teachers', 'รายชื่อครู'], ['qr', 'QR ติดโรงเรียน'], ['settings', 'ตั้งค่า'], ['log', 'ประวัติการแก้ไข']];
 const app = $('#app');
 
@@ -55,11 +55,11 @@ const VIEWS = {
   async book() {
     await today();
     const one = bookSpan === 'day', a = one ? day : month + '-01', b = one ? day : monthEnd(month), tick = ++bookTick;
-    D = await api(`days?a=${a}&b=${b}&sig=1`);
+    D = await api(`days?a=${a}&b=${b}&sig=1`); D.noNote = noNote;
     const days = one ? [day] : [...new Set(D.att.map(x => x.day))].sort();   // ทั้งเดือน: เฉพาะวันที่มีการลงเวลา
     const name = `บัญชีลงเวลา_${one ? day : month}.pdf`;
     $('#v').innerHTML = `<div class="card row noprint"><div><label for="bs">เปิดเล่มแบบ</label><select id="bs" onchange="bookSpan=this.value;show('book')"><option value="day">วันเดียว</option><option value="month" ${one ? '' : 'selected'}>ทั้งเดือน พร้อมปก</option></select></div>
-    <div><label for="bd">${one ? 'วันที่' : 'เดือน'}</label>${one ? `<input id="bd" type="date" value="${day}" onchange="if(this.value){day=this.value;show('book')}">` : `<input id="bd" type="month" value="${month}" onchange="if(this.value){month=this.value;show('book')}">`}</div><span class="grow"></span><button class="btn l" id="bpdf" disabled>ดาวน์โหลด PDF</button><button class="btn" id="bprint" disabled>พิมพ์</button></div>${leaveWarn()}
+    <div><label for="bd">${one ? 'วันที่' : 'เดือน'}</label>${one ? `<input id="bd" type="date" value="${day}" onchange="if(this.value){day=this.value;show('book')}">` : `<input id="bd" type="month" value="${month}" onchange="if(this.value){month=this.value;show('book')}">`}</div><div><label for="bn">ช่องหมายเหตุ</label><select id="bn" onchange="setNote(this.value)"><option value="1">แสดง</option><option value="0" ${noNote ? 'selected' : ''}>ไม่แสดง</option></select></div><span class="grow"></span><button class="btn l" id="bpdf" disabled>ดาวน์โหลด PDF</button><button class="btn" id="bprint" disabled>พิมพ์</button></div>${leaveWarn()}
     <p class="noprint sub" id="bmsg" role="status">${days.length ? 'กำลังเปิดเล่ม...' : 'เดือนนี้ยังไม่มีการลงเวลา'}</p>
     <div class="row noprint" id="bnav" style="justify-content:center;flex-wrap:nowrap" hidden><button class="btn l" id="bprev" aria-label="หน้าก่อน" style="flex:none">ก่อน</button><select id="bpage" aria-label="ไปที่หน้า" style="width:auto;min-width:0"></select><button class="btn l" id="bnext" aria-label="หน้าถัดไป" style="flex:none">ถัดไป</button></div><div id="book" tabindex="0" aria-label="เล่มลงเวลา"></div>`;
     if (!days.length) return;
@@ -145,6 +145,7 @@ function certBox(r, dir, name) {
   <div class="ck">${days.map(d => `<p class="dh">${name(d)}</p>${r.cert.filter(x => x.day === d).map(x => `<label>${dir ? `<input type="checkbox" checked data-id="${x.id}" data-d="${d}" data-k="${x.k}">` : ''}<span>${esc(x.name)}<small>${what(x)}</small></span></label>`).join('')}`).join('')}</div>${dir ? '<p class="err" role="alert"></p><button class="btn g" id="cg2"></button>' : ''}` : '<p class="sub">ไม่มีรายการค้าง</p>'}
   ${r.certDone.length ? `<details><summary>รับรองแล้ว ${r.certDone.length} รายการล่าสุด</summary><div class="ck sg">${r.certDone.map(x => `<div><span class="grow">${esc(x.name)}<small>${name(x.day)} ${[x.late ? 'มาก่อนเวลา' : '', x.noout ? 'อยู่ถึงเลิกงาน' : ''].filter(Boolean).join(' และ')}</small></span>${dir ? `<button type="button" class="btn s r" onclick="if(confirm('ยกเลิกการรับรองนี้'))busy(this,async()=>{await api('uncert',{id:${x.id},day:'${x.day}'});show('sign')})">ยกเลิก</button>` : ''}</div>`).join('')}</div></details>` : ''}</form>`;
 }
+const setNote = v => { noNote = v === '0'; try { localStorage.setItem('bt_nonote', noNote ? '1' : '0'); } catch { } show('book'); };
 let TS = null, bookTick = 0, bookUrls = [];
 
 /* ---------- คำสั่ง ---------- */
