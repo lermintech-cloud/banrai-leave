@@ -71,7 +71,8 @@ async function drawDay(p, D, d, rs, n, pages, logo, sigs) {
   const sg = (D.signs || []).find(x => x.day === d);
   if (sg) {
     if (sigs.get('dir' + d)) p.img(sigs.get('dir' + d), 138, 249.5, 42, 14); else p.text('ลงนามแล้ว', 159, 262, 14, { align: 'center' });
-    if (sg.on !== d) p.text(`ลงนามเมื่อ ${shortDate(sg.on)} ${+sg.on.slice(0, 4) + 543}`, 154, 285.5, 12, { align: 'center' });   // เซ็นย้อนหลัง: แสดงวันที่เซ็นจริง
+    const ty = v => `${shortDate(v)} ${+v.slice(0, 4) + 543}`, ln = [sg.on !== d ? 'ลงนามเมื่อ ' + ty(sg.on) : '', sg.ed ? 'แก้เวลาหลังลงนาม ' + ty(sg.ed) : ''].filter(Boolean).join(' • ');
+    if (ln) p.text(ln, 154, 285.5, 12, { align: 'center', max: 88 });   // เซ็นย้อนหลัง: แสดงวันที่เซ็นจริง
   }
 }
 async function makeBook(D, days, month, stop) {
