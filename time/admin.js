@@ -1,7 +1,7 @@
 let role = null, view = 'day', day = '', month = '', D = null, bookSpan = 'day', noNote = false; try { noNote = localStorage.getItem('bt_nonote') === '1'; } catch { }
 // [หน้า, ชื่อเต็ม (คอม), ชื่อสั้น (มือถือ), ไอคอน, แสดงในแถบล่างของมือถือ: a = แอดมิน, d = ผอ.]
 const NAV = [['day', 'วันนี้', 'วันนี้', 'clock', 'ad'], ['sign', 'ผอ. รับรอง / ลงนาม', 'ลงนาม', 'sign', 'ad'], ['book', 'เล่มลงเวลา', 'เล่ม', 'book', 'ad'], ['teachers', 'รายชื่อครู', 'ครู', 'users', 'a'], ['month', 'สรุปรายเดือน', 'รายเดือน', 'chart', 'd'], ['qr', 'QR ติดโรงเรียน', '', 'qr', ''], ['settings', 'ตั้งค่า', '', 'gear', ''], ['log', 'ประวัติการแก้ไข', '', 'log', '']];
-const navOf = () => NAV.filter(n => role === 'admin' || !['teachers', 'qr', 'settings'].includes(n[0]));
+const navOf = () => NAV.filter(n => role === 'admin' || !['teachers', 'qr', 'settings', 'log'].includes(n[0]));
 const app = $('#app');
 
 let wantSign = location.hash === '#sign';   // มาจากปุ่ม "ผอ. ลงนาม" ในหน้าหลัก

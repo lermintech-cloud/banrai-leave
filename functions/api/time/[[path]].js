@@ -492,7 +492,7 @@ const ROUTES = {
     if ('sigMode' in b) s.sigMode = b.sigMode === 'auto' ? 'auto' : 'blank';
     await kvSet(c.db, 'main', s); await audit(c, 'แก้ตั้งค่า', Object.keys(b).join(', '));
   }),
-  'GET audit': staff(async c => ({ list: await all(c.db, 'SELECT ts,who,action,detail FROM time_audit ORDER BY id DESC LIMIT 100') }))
+  'GET audit': admin(async c => ({ list: await all(c.db, 'SELECT ts,who,action,detail FROM time_audit ORDER BY id DESC LIMIT 100') }))
 };
 // รหัสผูกเครื่อง 6 หลัก ใช้ได้ครั้งเดียว อายุ 7 วัน เก็บเป็นแฮช • ออกใหม่แล้วรหัสเดิมของคนนั้นใช้ไม่ได้
 async function issueCodes(c, ts) {
