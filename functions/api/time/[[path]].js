@@ -190,6 +190,7 @@ async function owed(c, me, today) {
   }).filter(Boolean);
 }
 
+const thShort = d => `${+d.slice(8)}/${+d.slice(5, 7)}`;
 const ROUTES = {
   /* ===== ครู ===== */
   'GET me': pub(async c => {
@@ -199,7 +200,7 @@ const ROUTES = {
     const reqs = await all(c.db, 'SELECT id,type,day,day2,in_t,status FROM time_requests WHERE teacher_id=? ORDER BY id DESC LIMIT 5', me.id);
     if (c.S.sigMode === 'auto') await fillSigs(c, [me]);
     // ต่ออายุการจำเครื่องทุกครั้งที่ใช้งาน
-    return json({ bound: true, needGps: await needGps(c, me), name: me.name, hasSig: !!me.sig, now: t, today: hist.find(h => h.day === t.day) || null, owed: await owed(c, me, t.day), hist, reqs, s: pubS(c.S) }, 200, { 'set-cookie': setCookie(c.url, 'bt_dev', cookie(c.req, 'bt_dev'), YEAR) });
+    return json({ bound: true, needGps: await needGps(c, me), name: me.name, hasSig: !!me.sig, now: t, today: hist.find(h => h.day === t.day) || null, owed: await owed(c, me, t.day), closed: await all(c.db, `SELECT day,in_t,au FROM ${ATT} WHERE teacher_id=? AND au IS NOT NULL ORDER BY day DESC LIMIT 60`, me.id), hist, reqs, s: pubS(c.S) }, 200, { 'set-cookie': setCookie(c.url, 'bt_dev', cookie(c.req, 'bt_dev'), YEAR) });
   }),
   'POST bind': pub(async c => {
     if (await device(c)) throw new Err('เครื่องนี้ผูกกับครูอยู่แล้ว');
@@ -238,16 +239,21 @@ const ROUTES = {
     await run(c.db, 'UPDATE time_devices SET last=? WHERE id=?', Date.now(), me.dev);
     return { ok: true, zone };
   }),
-  // ครูบอกเวลากลับจริงของวันที่ระบบปิดให้ • ครูยืนยันเอง เล่มจึงใส่เวลานั้นพร้อมลายเซ็นครู และเก็บในประวัติว่ายืนยันทีหลัง
+  // ครูบอกเวลากลับจริงของวันที่ลืมกดออก ยืนยันรวบได้หลายวันในครั้งเดียว • เล่มใส่เวลานั้นพร้อมลายเซ็นครู และเก็บในประวัติว่ายืนยันทีหลัง • ผิดวันเดียว ไม่บันทึกทั้งชุด
   'POST confirmout': dev(async c => {
-    const { day, out_t: o } = c.body, t = now(); if (!isDay(day) || !isTime(o)) throw new Err('กรุณาใส่เวลากลับ');
-    if (day === t.day && o > t.time) throw new Err('ใส่เวลาที่ยังมาไม่ถึงไม่ได้');
-    const a = await one(c.db, `SELECT in_t,au FROM ${ATT} WHERE teacher_id=? AND day=?`, c.me.id, day);
-    if (!a || !a.au) throw new Err('วันนี้ยืนยันเวลากลับไม่ได้หรือยืนยันไปแล้ว');
-    if (o <= a.in_t) throw new Err(`เวลากลับต้องหลังเวลามา ${a.in_t} น.`);
-    const r = await run(c.db, "UPDATE time_att SET out_t=?, out_zone='skip', out_dev=? WHERE teacher_id=? AND day=? AND out_t IS NULL", o, c.me.dev, c.me.id, day); if (!r.meta.changes) throw new Err('ยืนยันไปแล้ว');
-    await run(c.db, 'INSERT INTO time_after(day,ts) SELECT day,?2 FROM time_signs WHERE day=?1 ON CONFLICT(day) DO UPDATE SET ts=?2', day, Date.now());
-    await audit(c, 'ครูยืนยันเวลากลับ', `${c.me.name} • ${day} • ${o} (ลืมกดออก เดิมระบบใส่ ${a.au})`);
+    const items = Array.isArray(c.body.items) ? c.body.items.slice(0, 60) : [], t = now(); if (!items.length) throw new Err('กรุณาใส่เวลากลับอย่างน้อย 1 วัน');
+    const rows = await all(c.db, `SELECT day,in_t,au FROM ${ATT} WHERE teacher_id=? AND au IS NOT NULL`, c.me.id), q = [], log = [];
+    for (const { day, out_t: o } of items) {
+      if (!isDay(day) || !isTime(o)) throw new Err('กรุณาใส่เวลากลับให้ถูกต้อง');
+      const a = rows.find(x => x.day === day); if (!a) throw new Err(`วันที่ ${thShort(day)} ยืนยันไม่ได้หรือยืนยันไปแล้ว`);
+      if (day === t.day && o > t.time) throw new Err('ใส่เวลาที่ยังมาไม่ถึงไม่ได้');
+      if (o <= a.in_t) throw new Err(`วันที่ ${thShort(day)} เวลากลับต้องหลังเวลามา ${a.in_t} น.`);
+      q.push(c.db.prepare("UPDATE time_att SET out_t=?, out_zone='skip', out_dev=? WHERE teacher_id=? AND day=? AND out_t IS NULL").bind(o, c.me.dev, c.me.id, day),
+        c.db.prepare('INSERT INTO time_after(day,ts) SELECT day,?2 FROM time_signs WHERE day=?1 ON CONFLICT(day) DO UPDATE SET ts=?2').bind(day, Date.now()));
+      log.push(`${day} ${o}`);
+    }
+    await c.db.batch(q); for (let i = 0; i < log.length; i += 20) await audit(c, 'ครูยืนยันเวลากลับ', `${c.me.name} • ${log.slice(i, i + 20).join(', ')} (ลืมกดออก)`);
+    return { done: log.length };
   }),
   'POST request': dev(async c => {
     const b = c.body, t = now(), type = b.type === 'trip' ? 'trip' : b.type === 'forgot' ? 'forgot' : null;
