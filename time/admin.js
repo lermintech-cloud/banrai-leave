@@ -1,6 +1,6 @@
 let role = null, view = 'day', day = '', month = '', D = null, bookSpan = 'day', noNote = false; try { noNote = localStorage.getItem('bt_nonote') === '1'; } catch { }
 // [หน้า, ชื่อเต็ม (คอม), ชื่อสั้น (มือถือ), ไอคอน, แสดงในแถบล่างของมือถือ: a = แอดมิน, d = ผอ.]
-const NAV = [['day', 'วันนี้', 'วันนี้', 'clock', 'ad'], ['sign', 'ผอ. รับรอง / ลงนาม', 'ลงนาม', 'sign', 'ad'], ['book', 'เล่มลงเวลา', 'เล่ม', 'book', 'ad'], ['teachers', 'รายชื่อครู', 'ครู', 'users', 'a'], ['month', 'สรุปรายเดือน', 'รายเดือน', 'chart', 'd'], ['qr', 'QR ติดโรงเรียน', '', 'qr', ''], ['settings', 'ตั้งค่า', '', 'gear', ''], ['log', 'ประวัติการแก้ไข', '', 'log', '']];
+const NAV = [['day', 'วันนี้', 'วันนี้', 'clock', 'ad'], ['sign', 'ผอ. รับรอง / ลงนาม', 'ลงนาม', 'sign', 'ad'], ['book', 'เล่มลงเวลา', 'เล่ม', 'book', 'ad'], ['teachers', 'รายชื่อครู', 'ครู', 'users', 'a'], ['month', 'สรุปรายเดือน', 'รายเดือน', 'chart', 'd'], ['qr', 'QR ติดโรงเรียน', '', 'qr', ''], ['settings', 'ตั้งค่า', '', 'gear', ''], ['log', 'บันทึกของระบบ', '', 'log', '']];
 const navOf = () => NAV.filter(n => role === 'admin' || !['teachers', 'qr', 'settings', 'log'].includes(n[0]));
 const app = $('#app');
 
@@ -159,10 +159,29 @@ const VIEWS = {
   },
 
   async log() {
-    const r = await api('audit');
-    $('#v').innerHTML = `<h1>ประวัติการแก้ไข</h1><p class="sub">100 รายการล่าสุด</p><div class="card tw"><table class="t h"><thead><tr><th scope="col">เมื่อ</th><th scope="col">โดย</th><th scope="col">รายการ</th></tr></thead><tbody>${r.list.map(x => { const d = new Date(x.ts + 7 * 3600e3).toISOString(); return `<tr><td>${shortDate(d.slice(0, 10))} ${d.slice(11, 16)}</td><td>${{ admin: 'แอดมิน', director: 'ผอ.' }[x.who] || esc(x.who)}</td><td><b>${esc(x.action)}</b> ${esc(x.detail)}</td></tr>`; }).join('') || '<tr><td colspan="3">ยังไม่มีรายการ</td></tr>'}</tbody></table></div>`;
+    const use = logT === 'use';
+    $('#v').innerHTML = `<h1>บันทึกของระบบ</h1><div class="seg" role="group" aria-label="ชนิดบันทึก">${[['edit', 'การแก้ไข'], ['use', 'การใช้งาน']].map(x => `<button aria-pressed="${logT === x[0]}" onclick="logT='${x[0]}';show('log')">${x[1]}</button>`).join('')}</div>
+    <p class="sub">${use ? 'การลงเวลา ผูกเครื่อง และเข้าหน้าจัดการ พร้อมรุ่นเครื่อง ลบเองเมื่อครบ 90 วัน ไม่เก็บพิกัด' : 'การแก้เวลา รับรอง ลงนาม และตั้งค่า เก็บไว้ตลอด'}</p><div id="ls"></div>
+    <div class="form"><div class="srch">${ic('find')}<input id="lq" type="search" aria-label="ค้นหาในบันทึก" placeholder="${use ? 'ค้นหาชื่อครูหรือรุ่นมือถือ' : 'ค้นหาชื่อครูหรือรายการ'}"></div><div class="row" style="flex-wrap:nowrap"><label class="dpick" onclick="try{this.querySelector('input').showPicker()}catch{}">${ic('cal')}<span id="ldt">ทุกวัน</span><input type="date" id="ld" aria-label="เลือกวันที่"></label><button class="btn l" id="lx" hidden>ทุกวัน</button></div></div>
+    ${use ? '<label class="sw card" style="padding:6px 18px"><span>เฉพาะที่ไม่สำเร็จ</span><input type="checkbox" role="switch" id="lb"></label>' : ''}<div class="card pl" id="ll"></div><button class="btn l" id="lm" hidden>ดูเก่ากว่านี้</button>`;
+    let last = 0, n = 0, tk = 0, tm;
+    const row = use ? useRow : editRow, load = async more => {
+      const t = ++tk; if (!more) last = 0;
+      const d = $('#ld').value, r = await api((use ? 'use' : 'audit') + '?' + new URLSearchParams({ q: $('#lq').value, day: d, before: last || '', bad: use && $('#lb').checked ? 1 : '' }));
+      if (t !== tk || !$('#ll') || logT !== (use ? 'use' : 'edit')) return;
+      n = more ? n + r.list.length : r.list.length; last = r.list.at(-1)?.id || 0;
+      $('#ldt').textContent = d ? tinyDate(d) : 'ทุกวัน'; $('#lx').hidden = !d; $('#lm').hidden = r.list.length < 50;
+      const html = r.list.map(row).join(''); if (more) $('#ll').insertAdjacentHTML('beforeend', html); else $('#ll').innerHTML = html || '<p class="sub" style="padding:16px 18px">ไม่พบรายการ</p>';
+      if (use) $('#ls').innerHTML = r.stuck.length ? `<div class="note">${ic('warn')}<div class="grow"><b>วันนี้ยังกดไม่สำเร็จ ${r.stuck.length} คน</b><span class="sub">${r.stuck.map(esc).join(', ')}</span></div></div>` : '';
+    }, go = () => load().catch(e => toast(e.message));
+    $('#lq').oninput = () => { clearTimeout(tm); tm = setTimeout(go, 300); }; $('#ld').onchange = go; $('#lx').onclick = () => { $('#ld').value = ''; go(); }; if (use) $('#lb').onchange = go;
+    $('#lm').onclick = e => busy(e.currentTarget, () => load(true)); await load();
   }
 };
+let logT = 'edit';
+const when = ts => { const d = new Date(ts + 7 * 3600e3).toISOString(); return `${shortDate(d.slice(0, 10))} ${d.slice(11, 19)}`; };
+const editRow = x => `<div class="lr"><b>${esc(x.action)}</b><p>${esc(x.detail)}</p><p class="sub">${when(x.ts)} • ${{ admin: 'แอดมิน', director: 'ผอ.' }[x.who] || esc(x.who)}</p></div>`;
+const useRow = x => `<div class="lr"><div class="row" style="gap:6px 8px"><b>${esc(x.name || (x.kind === 'login' ? 'หน้าจัดการ' : 'ไม่ทราบชื่อ'))}</b><span class="pill ${x.ok ? 'ok' : 'none'}">${{ in: 'ลงเวลามา', out: 'ลงเวลากลับ', bind: 'ผูกเครื่อง', login: 'เข้าระบบ', gps: 'อ่านตำแหน่ง' }[x.kind]}${x.ok ? 'สำเร็จ' : 'ไม่สำเร็จ'}</span></div>${x.detail ? `<p>${esc(x.detail)}</p>` : ''}<p class="sub">${when(x.ts)} • ${esc(x.agent)}${x.ip ? ' • IP ' + esc(x.ip) : ''}</p></div>`;
 // รายการกดช้าให้ ผอ. รับรอง จัดกลุ่มตามวัน
 function certBox(r, dir, name) {
   const days = [...new Set(r.cert.map(x => x.day))], what = x => `กดเข้า ${x.in_t} น. (ช้า ${x.late} นาที) → รับรองว่ามาก่อนเวลา`;

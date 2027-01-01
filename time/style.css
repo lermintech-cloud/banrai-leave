@@ -111,6 +111,7 @@ dialog::backdrop{background:#0B1836a6}
 .pl{padding:4px 0}.pr{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:4px 12px;padding:11px 10px 11px 18px;border-top:1px solid var(--sep)}.pr:first-child{border-top:0}
 .pr h3{font-size:16.5px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.pr .st{display:flex;flex-wrap:wrap;gap:5px;margin-top:3px}.pr .tm{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;line-height:1.45;white-space:nowrap}.pr .tm small{font-weight:400;color:var(--label2);font-size:14px;margin-right:5px}
 .ib{width:46px;height:46px;border:0;border-radius:14px;background:none;color:var(--blue-d);display:grid;place-items:center}@media(hover:hover){.ib:hover{background:var(--blue-s)}}
+#ls:empty{display:none}.lr{padding:12px 18px;border-top:1px solid var(--sep);overflow-wrap:anywhere;line-height:1.5}.lr:first-child{border-top:0}.lr p{font-size:16px}.lr .sub{font-size:14.5px}
 .tw{overflow-x:auto;padding:6px 0}
 table.t{width:100%;border-collapse:collapse}
 .t th,.t td{text-align:left;padding:12px 16px;border-bottom:1px solid var(--sep);vertical-align:middle}

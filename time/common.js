@@ -6,9 +6,11 @@ const DAY = ['อาทิตย์', 'จันทร์', 'อังคาร'
 const wd = d => new Date(d + 'T00:00:00Z').getUTCDay();
 const longDate = d => `วัน${DAY[wd(d)]}ที่ ${+d.slice(8)} ${MON[+d.slice(5, 7) - 1]} ${+d.slice(0, 4) + 543}`;
 const shortDate = d => `${+d.slice(8)} ${MS[+d.slice(5, 7) - 1]}`;
+// รุ่นเครื่องกับเวอร์ชันระบบ (เฉพาะเบราว์เซอร์ที่บอกได้ เช่น Chrome บน Android) ส่งไปกับการลงเวลา ผูกเครื่อง และเข้าระบบเท่านั้น
+const HW = (async () => { try { const h = await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion']); return h.model ? encodeURIComponent(`${h.model}|${h.platformVersion || ''}`) : ''; } catch { return ''; } })();
 async function api(path, body) {
-  let r, d;
-  try { r = await fetch('/api/time/' + path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); d = await r.json(); }
+  let r, d; const hw = body !== undefined && ['punch', 'bind', 'login', 'setup', 'gpsfail'].includes(path) ? await Promise.race([HW, new Promise(ok => setTimeout(ok, 800, ''))]) : '';
+  try { r = await fetch('/api/time/' + path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'content-type': 'application/json', ...(hw ? { 'x-hw': hw } : {}) }, body: JSON.stringify(body) }); d = await r.json(); }
   catch { throw new Error('เชื่อมต่อระบบไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่'); }
   if (!r.ok) { const e = new Error(d.error || 'เกิดข้อผิดพลาด'); e.status = r.status; throw e; }
   return d;
@@ -42,9 +44,10 @@ async function busy(btn, fn) {
 }
 function locate() {
   return new Promise((ok, no) => {
-    if (!navigator.geolocation) return no(new Error('มือถือนี้ไม่รองรับการอ่านตำแหน่ง'));
+    const fail = (why, m) => no(Object.assign(new Error(m), { why }));
+    if (!navigator.geolocation) return fail('none', 'มือถือนี้ไม่รองรับการอ่านตำแหน่ง');
     navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
-      e => no(new Error(e.code === 1 ? 'ยังไม่ได้อนุญาตตำแหน่ง กรุณาเปิดตำแหน่งให้เบราว์เซอร์ในการตั้งค่ามือถือ' : 'หาตำแหน่งไม่ได้ ลองเปิด GPS หรือออกไปที่โล่งแล้วกดใหม่')),
+      e => fail({ 1: 'denied', 3: 'timeout' }[e.code] || 'off', e.code === 1 ? 'ยังไม่ได้อนุญาตตำแหน่ง กรุณาเปิดตำแหน่งให้เบราว์เซอร์ในการตั้งค่ามือถือ' : 'หาตำแหน่งไม่ได้ ลองเปิด GPS หรือออกไปที่โล่งแล้วกดใหม่'),
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 });
   });
 }

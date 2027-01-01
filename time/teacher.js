@@ -17,7 +17,7 @@ function bindPage() {
   <form class="card stack" id="bf"><h1>เริ่มใช้งาน</h1><p>ใส่รหัส 6 หลักที่ได้จากแอดมิน ทำครั้งเดียว ครั้งต่อไประบบจะจำเครื่องนี้ได้เอง</p>
   <div><label for="code">รหัส 6 หลัก</label><input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" required></div>
   <p class="err" role="alert"></p><button class="btn">ถัดไป</button></form>
-  <p class="sub">${M.s.gpsMode === 'first' ? 'ระบบใช้ตำแหน่งแค่ตอนลงเวลาครั้งแรก' : 'ระบบใช้ตำแหน่งตอนกดลงเวลาเท่านั้น'} และเก็บแค่ว่าอยู่ในหรือนอกโรงเรียน ไม่เก็บพิกัดและไม่ติดตามตำแหน่ง</p></main>`;
+  <p class="sub">${M.s.gpsMode === 'first' ? 'ระบบใช้ตำแหน่งแค่ตอนลงเวลาครั้งแรก' : 'ระบบใช้ตำแหน่งตอนกดลงเวลาเท่านั้น'} และเก็บแค่ว่าอยู่ในหรือนอกโรงเรียน ไม่เก็บพิกัดและไม่ติดตามตำแหน่ง</p><p class="sub">ระบบเก็บรุ่นมือถือและผลการกดลงเวลาไว้ 90 วัน ให้แอดมินใช้ช่วยเมื่อกดไม่ได้</p></main>`;
   $('#bf').onsubmit = e => { e.preventDefault(); const code = $('#code').value; busy(e.submitter || $('#bf button'), async () => {
     const r = await api('bind', { code });
     sheet(`<div class="stack"><h2>คุณคือ ${esc(r.name)} ใช่ไหม</h2><p>เครื่องนี้จะใช้ลงเวลาของชื่อนี้เท่านั้น</p><p class="err" role="alert"></p><button class="btn g" id="yes">ใช่ ผูกเครื่องนี้</button><button class="btn l" onclick="closeSheet()">ไม่ใช่</button></div>`);
@@ -87,7 +87,7 @@ async function punch(kind, btn) {
   const msg = $('#msg'), b = btn.querySelector('b') || btn, old = b.textContent; if (msg) msg.textContent = '';
   btn.disabled = true; b.textContent = M.needGps ? 'กำลังเช็คตำแหน่ง...' : 'กำลังบันทึก...';
   try { const p = M.needGps ? await locate() : {}; await api('punch', { kind, ...p }); if ($('#dlg').open) closeSheet(); await load(); toast(kind === 'in' ? 'ลงเวลามาแล้ว' : 'ลงเวลากลับแล้ว'); if (kind === 'in') askClosed(); }
-  catch (e) { if ($('#dlg').open) closeSheet(); if (e.status === 401) return load(); btn.disabled = false; b.textContent = old; const m = $('#msg'); if (m) m.textContent = e.message; }
+  catch (e) { if (e.why) api('gpsfail', { why: e.why }).catch(() => { }); if ($('#dlg').open) closeSheet(); if (e.status === 401) return load(); btn.disabled = false; b.textContent = old; const m = $('#msg'); if (m) m.textContent = e.message; }
 }
 // วันที่ลืมกดออก: ถามเวลากลับจริงทีละวัน
 function askClosed() {

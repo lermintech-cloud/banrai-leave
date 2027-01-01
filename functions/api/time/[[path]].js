@@ -29,6 +29,8 @@ const TABLES = [
   `CREATE TABLE IF NOT EXISTS time_signs(day TEXT PRIMARY KEY, sig_id INTEGER NOT NULL, name TEXT, ts INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS time_after(day TEXT PRIMARY KEY, ts INTEGER NOT NULL)`, // แอดมินแก้เวลาหลัง ผอ. ลงนาม
   `CREATE TABLE IF NOT EXISTS time_cert(teacher_id INTEGER NOT NULL, day TEXT NOT NULL, late INTEGER DEFAULT 0, noout INTEGER DEFAULT 0, ts INTEGER, PRIMARY KEY(teacher_id, day))`,
+  `CREATE TABLE IF NOT EXISTS time_use(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, teacher_id INTEGER, kind TEXT NOT NULL, ok INTEGER NOT NULL, detail TEXT, agent TEXT, ip TEXT)`, // การใช้งาน ลบเองเมื่อครบ 90 วัน
+  `CREATE INDEX IF NOT EXISTS time_use_ts ON time_use(ts)`,
   `CREATE TABLE IF NOT EXISTS time_audit(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, who TEXT, action TEXT, detail TEXT)`
 ];
 let ready = false;
@@ -56,13 +58,23 @@ function meters(a, b, c, d) {
   const r = Math.PI / 180, x = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
   return 2 * 6371000 * Math.asin(Math.sqrt(x));
 }
-function deviceLabel(ua) {
+// รุ่นเครื่อง: Chrome บน Android ซ่อนรุ่นไว้ (ขึ้นเป็น K) หน้าเว็บจึงส่งรุ่นมาใน x-hw = รุ่น|เวอร์ชันระบบ • iPhone ไม่บอกรุ่นให้เว็บใด
+function hw(req) { let v = ''; try { v = decodeURIComponent(req.headers.get('x-hw') || ''); } catch { } const [m, os] = v.slice(0, 120).split('|').map(x => (x || '').replace(/[^\p{L}\p{M}\p{N} ._()+\/-]/gu, '').trim().slice(0, 40)); return { m: m || '', os: (os || '').split('.')[0].replace(/\D/g, '') }; }
+function deviceLabel(req) {
+  const ua = req.headers.get('user-agent') || '', h = hw(req);
   if (/iPhone/.test(ua)) return 'iPhone';
   if (/iPad/.test(ua)) return 'iPad';
-  const m = ua.match(/Android [\d.]+; ([^;)]+)/); if (m) return 'Android ' + text(m[1].replace(/ Build.*/, ''), 40);
+  const m = ua.match(/Android [\d.]+; ([^;)]+)/); if (m) { const n = h.m || text(m[1].replace(/ Build.*/, ''), 40); return n === 'K' ? 'Android' : 'Android ' + n; }
+  if (/Android/.test(ua)) return h.m ? 'Android ' + h.m : 'Android';
   if (/Windows/.test(ua)) return 'คอมพิวเตอร์ Windows';
   if (/Macintosh/.test(ua)) return 'คอมพิวเตอร์ Mac';
   return 'อุปกรณ์อื่น';
+}
+function agentOf(req) {
+  const ua = req.headers.get('user-agent') || '', h = hw(req), v = re => (ua.match(re) || [])[1];
+  const os = v(/OS (\d+)[_\d]* like Mac/) ? 'iOS ' + v(/OS (\d+)[_\d]* like Mac/) : /Android/.test(ua) ? 'Android ' + (h.os || v(/Android (\d+)/) || '') : '';
+  const b = [['LINE', /\bLine\/(\d+)/], ['Facebook', /FB(?:AV|SV)\/(\d+)/], ['Samsung Internet', /SamsungBrowser\/(\d+)/], ['Edge', /Edg(?:A|iOS)?\/(\d+)/], ['Firefox', /(?:Firefox|FxiOS)\/(\d+)/], ['Chrome', /(?:Chrome|CriOS)\/(\d+)/], ['Safari', /Version\/(\d+)[\d.]* .*Safari/]].find(x => x[1].test(ua));
+  return [deviceLabel(req), os.trim(), b ? `${b[0]} ${v(b[1])}` : 'เบราว์เซอร์อื่น'].filter(Boolean).join(' • ');
 }
 
 export async function onRequest({ request, env, params }) {
@@ -99,6 +111,14 @@ async function kv(db, k) { const r = await one(db, 'SELECT v FROM time_settings 
 const kvSet = (db, k, v) => run(db, 'INSERT OR REPLACE INTO time_settings(k,v) VALUES(?,?)', k, JSON.stringify(v));
 const getSettings = async db => ({ ...DEFAULTS, ...(await kv(db, 'main')) });
 const audit = (c, action, detail) => run(c.db, 'INSERT INTO time_audit(ts,who,action,detail) VALUES(?,?,?,?)', Date.now(), c.role || 'ครู', action, text(detail, 500));
+// บันทึกการใช้งาน (แอดมินเห็นคนเดียว) • บันทึกพลาดต้องไม่ทำให้ครูลงเวลาไม่ได้ • ไม่เก็บพิกัด ระยะ หรือรหัสที่พิมพ์ • IP เก็บเฉพาะการเข้าหน้าจัดการ
+const USE_DAYS = 90;
+async function use(c, kind, ok, detail = '', tid = c.me?.id || null) {
+  try {
+    await c.db.batch([c.db.prepare('INSERT INTO time_use(ts,teacher_id,kind,ok,detail,agent,ip) VALUES(?,?,?,?,?,?,?)').bind(Date.now(), tid, kind, ok ? 1 : 0, text(detail, 200), agentOf(c.req), kind === 'login' ? c.ip : null),
+      c.db.prepare('DELETE FROM time_use WHERE ts<?').bind(Date.now() - USE_DAYS * 864e5)]);
+  } catch (e) { console.error(e); }
+}
 async function session(c) {
   const t = cookie(c.req, 'bt_admin'); if (!t) return null;
   const r = await one(c.db, 'SELECT role FROM time_sessions WHERE token_hash=? AND exp>?', await sha(t), Date.now());
@@ -190,6 +210,29 @@ async function owed(c, me, today) {
   }).filter(Boolean);
 }
 
+async function doPunch(c) {
+  const { S, me, body: b } = c, t = now();
+  let zone = 'skip';   // skip = ลงเวลาโดยไม่ได้เช็คตำแหน่ง
+  if (await needGps(c, me)) {
+  if (S.lat == null) throw new Err('แอดมินยังไม่ได้ตั้งตำแหน่งโรงเรียน');
+  const { lat, lng, acc } = b;
+  if (![lat, lng, acc].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || acc < 0) throw new Err('อ่านตำแหน่งไม่ได้ กรุณาลองใหม่');
+  if (acc > 2000) throw new Err('ตำแหน่งไม่แม่นพอ กรุณาเปิด "ตำแหน่งที่แม่นยำ" ในมือถือแล้วลองใหม่');
+  const d = meters(S.lat, S.lng, lat, lng);
+  if (d > S.max) throw new Err(`อยู่ไกลจากโรงเรียนเกิน ${S.max >= 1000 ? S.max / 1000 + ' กม.' : S.max + ' เมตร'} ลงเวลาไม่ได้ ถ้าไปราชการ กรุณาแจ้งไปราชการ`);
+  zone = d - Math.min(acc, 50) <= S.near ? 'in' : 'out';   // เผื่อความคลาดเคลื่อนของมือถือไม่เกิน 50 เมตร
+  }
+  if (b.kind === 'in') {
+    if (t.time >= S.outFrom) throw new Err('เลยเวลาลงเวลามาแล้ว ถ้าลืม กรุณาแจ้งลืมลงเวลา');
+    await run(c.db, 'INSERT INTO time_att(teacher_id,day,in_t,in_zone,in_dev,late) VALUES(?,?,?,?,?,?) ON CONFLICT(teacher_id,day) DO UPDATE SET in_t=excluded.in_t,in_zone=excluded.in_zone,in_dev=excluded.in_dev,late=excluded.late WHERE time_att.in_t IS NULL', me.id, t.day, t.time, zone, me.dev, lateMin(S, t.day, t.time));
+  } else if (b.kind === 'out') {
+    if (t.time < S.outFrom) throw new Err(`ลงเวลากลับได้ตั้งแต่ ${S.outFrom} น.`);
+    await run(c.db, 'INSERT INTO time_att(teacher_id,day,out_t,out_zone,out_dev) VALUES(?,?,?,?,?) ON CONFLICT(teacher_id,day) DO UPDATE SET out_t=excluded.out_t,out_zone=excluded.out_zone,out_dev=excluded.out_dev WHERE time_att.out_t IS NULL', me.id, t.day, t.time, zone, me.dev);
+  } else throw new Err('คำสั่งไม่ถูกต้อง');
+  await run(c.db, 'UPDATE time_devices SET last=?, label=? WHERE id=?', Date.now(), deviceLabel(c.req), me.dev);
+  return { ok: true, zone };
+}
+
 const ROUTES = {
   /* ===== ครู ===== */
   'GET me': pub(async c => {
@@ -206,37 +249,25 @@ const ROUTES = {
     await guard(c, 'b');
     const code = String(c.body.code || '').replace(/\D/g, '');
     const t = code.length === 6 && await one(c.db, 'SELECT id,name FROM time_teachers WHERE code_hash=? AND code_exp>? AND active=1', await sha('code' + code), Date.now());
-    if (!t) { await miss(c, 'b'); throw new Err('รหัสไม่ถูกต้องหรือหมดอายุ กรุณาขอรหัสใหม่จากแอดมิน'); }
+    if (!t) { await miss(c, 'b'); await use(c, 'bind', false, 'รหัสไม่ถูกต้องหรือหมดอายุ'); throw new Err('รหัสไม่ถูกต้องหรือหมดอายุ กรุณาขอรหัสใหม่จากแอดมิน'); }
     if (!c.body.confirm) return { name: t.name };
     // รหัสใช้ได้ครั้งเดียว: ลบรหัสก่อน ถ้ามีเครื่องอื่นใช้ไปแล้วจะไม่ผ่าน
     const used = await run(c.db, 'UPDATE time_teachers SET code_hash=NULL, code_exp=NULL WHERE id=? AND code_hash=?', t.id, await sha('code' + code));
     if (!used.meta.changes) throw new Err('รหัสนี้ถูกใช้ไปแล้ว');
-    const token = rand(), label = deviceLabel(c.req.headers.get('user-agent') || '');
+    const token = rand(), label = deviceLabel(c.req);
     await run(c.db, 'INSERT INTO time_devices(teacher_id,token_hash,label,created,last) VALUES(?,?,?,?,?)', t.id, await sha(token), label, Date.now(), Date.now());
-    await audit(c, 'ผูกเครื่อง', t.name + ' • ' + label);
+    await audit(c, 'ผูกเครื่อง', t.name); await use(c, 'bind', true, '', t.id);
     return json({ ok: true, name: t.name }, 200, { 'set-cookie': setCookie(c.url, 'bt_dev', token, YEAR) });
   }),
   'POST punch': dev(async c => {
-    const { S, me, body: b } = c, t = now();
-    let zone = 'skip';   // skip = ลงเวลาโดยไม่ได้เช็คตำแหน่ง
-    if (await needGps(c, me)) {
-    if (S.lat == null) throw new Err('แอดมินยังไม่ได้ตั้งตำแหน่งโรงเรียน');
-    const { lat, lng, acc } = b;
-    if (![lat, lng, acc].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || acc < 0) throw new Err('อ่านตำแหน่งไม่ได้ กรุณาลองใหม่');
-    if (acc > 2000) throw new Err('ตำแหน่งไม่แม่นพอ กรุณาเปิด "ตำแหน่งที่แม่นยำ" ในมือถือแล้วลองใหม่');
-    const d = meters(S.lat, S.lng, lat, lng);
-    if (d > S.max) throw new Err(`อยู่ไกลจากโรงเรียนเกิน ${S.max >= 1000 ? S.max / 1000 + ' กม.' : S.max + ' เมตร'} ลงเวลาไม่ได้ ถ้าไปราชการ กรุณาแจ้งไปราชการ`);
-    zone = d - Math.min(acc, 50) <= S.near ? 'in' : 'out';   // เผื่อความคลาดเคลื่อนของมือถือไม่เกิน 50 เมตร
-    }
-    if (b.kind === 'in') {
-      if (t.time >= S.outFrom) throw new Err('เลยเวลาลงเวลามาแล้ว ถ้าลืม กรุณาแจ้งลืมลงเวลา');
-      await run(c.db, 'INSERT INTO time_att(teacher_id,day,in_t,in_zone,in_dev,late) VALUES(?,?,?,?,?,?) ON CONFLICT(teacher_id,day) DO UPDATE SET in_t=excluded.in_t,in_zone=excluded.in_zone,in_dev=excluded.in_dev,late=excluded.late WHERE time_att.in_t IS NULL', me.id, t.day, t.time, zone, me.dev, lateMin(S, t.day, t.time));
-    } else if (b.kind === 'out') {
-      if (t.time < S.outFrom) throw new Err(`ลงเวลากลับได้ตั้งแต่ ${S.outFrom} น.`);
-      await run(c.db, 'INSERT INTO time_att(teacher_id,day,out_t,out_zone,out_dev) VALUES(?,?,?,?,?) ON CONFLICT(teacher_id,day) DO UPDATE SET out_t=excluded.out_t,out_zone=excluded.out_zone,out_dev=excluded.out_dev WHERE time_att.out_t IS NULL', me.id, t.day, t.time, zone, me.dev);
-    } else throw new Err('คำสั่งไม่ถูกต้อง');
-    await run(c.db, 'UPDATE time_devices SET last=? WHERE id=?', Date.now(), me.dev);
-    return { ok: true, zone };
+    const k = c.body.kind === 'out' ? 'out' : 'in';
+    try { const r = await doPunch(c); await use(c, k, true, { in: 'ในโรงเรียน', out: 'นอกโรงเรียน', skip: 'ไม่ได้เช็คตำแหน่ง' }[r.zone]); return r; }
+    catch (e) { await use(c, k, false, e instanceof Err ? e.message : 'ระบบขัดข้อง'); throw e; }
+  }),
+  // มือถืออ่านตำแหน่งไม่ได้ จึงยังไม่ถึงขั้นลงเวลา: หน้าเว็บแจ้งแค่สาเหตุ ไม่เกิน 20 ครั้งต่อวัน
+  'POST gpsfail': dev(async c => {
+    const why = { denied: 'ไม่ได้อนุญาตตำแหน่ง', off: 'ปิดตำแหน่งหรืออ่านไม่ได้', timeout: 'รอตำแหน่งนานเกินไป', none: 'มือถือไม่รองรับตำแหน่ง' }[c.body.why]; if (!why) throw new Err('ข้อมูลไม่ถูกต้อง');
+    const n = await one(c.db, "SELECT COUNT(*) n FROM time_use WHERE teacher_id=? AND kind='gps' AND ts>?", c.me.id, Date.now() - 864e5); if (n.n < 20) await use(c, 'gps', false, why);
   }),
   // ครูบอกเวลากลับจริงของวันที่ระบบปิดให้ • ครูยืนยันเอง เล่มจึงใส่เวลานั้นพร้อมลายเซ็นครู และเก็บในประวัติว่ายืนยันทีหลัง
   'POST confirmout': dev(async c => {
@@ -310,7 +341,7 @@ const ROUTES = {
     await guard(c, 'l');
     const pin = String(c.body.pin || '').slice(0, 64), role = c.body.role === 'director' ? 'director' : 'admin', p = await kv(c.db, 'pin_' + role);
     if (!p) throw new Err(role === 'director' ? 'แอดมินยังไม่ได้ตั้งรหัสของ ผอ.' : 'ยังไม่ได้ตั้งรหัสแอดมิน');
-    if (await pinHash(pin, p.salt) !== p.hash) { await miss(c, 'l'); throw new Err('รหัสไม่ถูกต้อง'); }
+    if (await pinHash(pin, p.salt) !== p.hash) { await miss(c, 'l'); await use(c, 'login', false, (role === 'director' ? 'ผอ.' : 'แอดมิน') + ' • รหัสไม่ถูกต้อง'); throw new Err('รหัสไม่ถูกต้อง'); }
     return login(c, role);
   }),
   'POST logout': pub(async c => {
@@ -467,7 +498,7 @@ const ROUTES = {
     } else if (b.act === 'del') {
       if (t.active) throw new Err('ต้องปิดใช้ก่อน');
       if (await one(c.db, 'SELECT 1 x FROM time_att WHERE teacher_id=?1 UNION SELECT 1 FROM time_requests WHERE teacher_id=?1', t.id)) throw new Err('ครูคนนี้มีเวลาอยู่ในเล่มแล้ว ลบไม่ได้');
-      await c.db.batch([c.db.prepare('DELETE FROM time_teachers WHERE id=?').bind(t.id), c.db.prepare('DELETE FROM time_settings WHERE k=?').bind('gone_' + t.id)]);
+      await c.db.batch([c.db.prepare('DELETE FROM time_teachers WHERE id=?').bind(t.id), c.db.prepare('DELETE FROM time_use WHERE teacher_id=?').bind(t.id), c.db.prepare('DELETE FROM time_settings WHERE k=?').bind('gone_' + t.id)]);
       await audit(c, 'ลบครู', t.name);
     } else if (b.act === 'up' || b.act === 'down') {
       const ids = (await all(c.db, 'SELECT id FROM time_teachers WHERE active=1 ORDER BY ord,id')).map(x => x.id), i = ids.indexOf(t.id), j = b.act === 'up' ? i - 1 : i + 1;
@@ -492,8 +523,27 @@ const ROUTES = {
     if ('sigMode' in b) s.sigMode = b.sigMode === 'auto' ? 'auto' : 'blank';
     await kvSet(c.db, 'main', s); await audit(c, 'แก้ตั้งค่า', Object.keys(b).join(', '));
   }),
-  'GET audit': admin(async c => ({ list: await all(c.db, 'SELECT ts,who,action,detail FROM time_audit ORDER BY id DESC LIMIT 100') }))
+  // ค้นหาประวัติ: q = ข้อความ, day = วันที่, before = รายการก่อนหน้า (ครั้งละ 50)
+  'GET audit': admin(async c => {
+    const f = logFilter(c, 'ts', ["action||' '||detail"]);
+    return { list: await all(c.db, `SELECT id,ts,who,action,detail FROM time_audit a ${f.w} ORDER BY id DESC LIMIT 50`, ...f.p) };
+  }),
+  'GET use': admin(async c => {
+    const f = logFilter(c, 'ts', ["COALESCE(t.name,'')", "COALESCE(a.detail,'')", "COALESCE(a.agent,'')"]); if (c.q.get('bad') === '1') { f.w += (f.w ? ' AND' : 'WHERE') + ' a.ok=0'; }
+    const s0 = Date.parse(now().day + 'T00:00:00+07:00');
+    const [list, bad] = await Promise.all([all(c.db, `SELECT a.id,a.ts,a.kind,a.ok,a.detail,a.agent,a.ip,t.name FROM time_use a LEFT JOIN time_teachers t ON t.id=a.teacher_id ${f.w} ORDER BY a.id DESC LIMIT 50`, ...f.p),
+      // ครูที่วันนี้กดไม่สำเร็จ และหลังจากนั้นยังลงเวลาไม่ได้
+      all(c.db, "SELECT t.name, MAX(a.ts) ts FROM time_use a JOIN time_teachers t ON t.id=a.teacher_id WHERE a.ts>=?1 AND a.ok=0 AND a.kind IN ('in','out','gps') AND NOT EXISTS(SELECT 1 FROM time_use b WHERE b.teacher_id=a.teacher_id AND b.ok=1 AND b.kind IN ('in','out') AND b.id>a.id) GROUP BY t.id ORDER BY ts DESC", s0)]);
+    return { list, stuck: bad.map(x => x.name), days: USE_DAYS };
+  })
 };
+function logFilter(c, ts, cols) {
+  const q = (c.q.get('q') || '').trim().slice(0, 60), d = c.q.get('day'), b = +c.q.get('before') || 0, w = [], p = [];
+  if (q) { w.push('(' + cols.map(x => `instr(lower(${x}),lower(?))>0`).join(' OR ') + ')'); cols.forEach(() => p.push(q)); }
+  if (d) { if (!isDay(d)) throw new Err('วันที่ไม่ถูกต้อง'); const s = Date.parse(d + 'T00:00:00+07:00'); w.push(`a.${ts}>=? AND a.${ts}<?`); p.push(s, s + 864e5); }
+  if (b) { w.push('a.id<?'); p.push(b); }
+  return { w: w.length ? 'WHERE ' + w.join(' AND ') : '', p };
+}
 // รหัสผูกเครื่อง 6 หลัก ใช้ได้ครั้งเดียว อายุ 7 วัน เก็บเป็นแฮช • ออกใหม่แล้วรหัสเดิมของคนนั้นใช้ไม่ได้
 async function issueCodes(c, ts) {
   const used = new Set((await all(c.db, 'SELECT code_hash h FROM time_teachers WHERE code_hash IS NOT NULL')).map(x => x.h)), exp = Date.now() + 7 * 864e5, out = [], q = [];
@@ -537,5 +587,6 @@ async function login(c, role) {
   await run(c.db, 'DELETE FROM time_sessions WHERE exp<?', Date.now());
   await run(c.db, 'DELETE FROM time_tries WHERE k=?', 'l' + c.ip);
   await run(c.db, 'INSERT INTO time_sessions(token_hash,role,exp) VALUES(?,?,?)', await sha(t), role, Date.now() + 12 * 3600e3);
+  await use(c, 'login', true, role === 'director' ? 'ผอ.' : 'แอดมิน');
   return json({ ok: true, role }, 200, { 'set-cookie': setCookie(c.url, 'bt_admin', t, 12 * 3600) });
 }
