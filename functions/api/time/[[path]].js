@@ -165,7 +165,7 @@ const norm = s => text(s, 120).replace(/\s+/g, ' ');
 /* ---------- คำสั่ง ---------- */
 const pub = run => ({ run }), dev = run => ({ run, device: true }), staff = run => ({ run, role: 'any' }), admin = run => ({ run, role: 'admin' }), director = run => ({ run, role: 'director' });
 // เวลาที่กดจริงไม่ถูกแก้ • cl = ผอ. รับรองว่ามาก่อนเวลา (ไม่นับสาย) • co = ผอ. รับรองว่าอยู่ถึงเวลาเลิกงาน (ไม่ได้กดออก)
-// au = ลืมกดออก ระบบปิดวันให้ตอน 18:00 • คำนวณตอนอ่าน ไม่เขียนลงช่องเวลากลับ และเล่มแสดงว่า "ระบบปิดให้" แทนลายเซ็น • ครูกดออกเองหลังจากนั้นหรือแจ้งเวลาจริงได้ เวลาจริงจะแทนที่
+// au = ลืมกดออก ระบบปิดวันให้ตอน 18:00 • คำนวณตอนอ่าน ไม่เขียนลงช่องเวลากลับ และเล่มเว้นช่องลายเซ็นว่าง • ครูกดออกเองหลังจากนั้นหรือแจ้งเวลาจริงได้ เวลาจริงจะแทนที่
 const AUTO_OUT = '18:00';
 const ATT = `(SELECT a.teacher_id, a.day, a.in_t, a.out_t, a.in_zone, a.out_zone, CASE WHEN c.late=1 THEN 0 ELSE a.late END late, CASE WHEN a.late>0 THEN c.late END cl, CASE WHEN a.out_t IS NULL THEN c.noout END co, CASE WHEN a.in_t IS NOT NULL AND a.out_t IS NULL AND a.trip IS NULL AND COALESCE(c.noout,0)=0 AND strftime('%Y-%m-%d %H:%M','now','+7 hours')>=a.day||' ${AUTO_OUT}' THEN '${AUTO_OUT}' END au, a.trip, a.note FROM time_att a LEFT JOIN time_cert c ON c.teacher_id=a.teacher_id AND c.day=a.day)`;
 // รายการที่รอ ผอ. รับรอง: กดเข้าช้า (ไม่รวมคนที่ส่งเรื่องลืมกดไว้แล้ว)
@@ -247,7 +247,7 @@ const ROUTES = {
     if (o <= a.in_t) throw new Err(`เวลากลับต้องหลังเวลามา ${a.in_t} น.`);
     const r = await run(c.db, "UPDATE time_att SET out_t=?, out_zone='skip', out_dev=? WHERE teacher_id=? AND day=? AND out_t IS NULL", o, c.me.dev, c.me.id, day); if (!r.meta.changes) throw new Err('ยืนยันไปแล้ว');
     await run(c.db, 'INSERT INTO time_after(day,ts) SELECT day,?2 FROM time_signs WHERE day=?1 ON CONFLICT(day) DO UPDATE SET ts=?2', day, Date.now());
-    await audit(c, 'ครูยืนยันเวลากลับ', `${c.me.name} • ${day} • ${o} (ลืมกดออก ระบบปิดให้ ${a.au})`);
+    await audit(c, 'ครูยืนยันเวลากลับ', `${c.me.name} • ${day} • ${o} (ลืมกดออก เดิมระบบใส่ ${a.au})`);
   }),
   'POST request': dev(async c => {
     const b = c.body, t = now(), type = b.type === 'trip' ? 'trip' : b.type === 'forgot' ? 'forgot' : null;
